@@ -84,3 +84,5 @@ jobs:
           files: T5DE-${{ env.APP_VERSION }}.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+# fork build for IMVU 554.8
