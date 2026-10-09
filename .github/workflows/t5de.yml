@@ -66,11 +66,8 @@ jobs:
 
       - name: Install NSIS
         run: |
-          iwr -useb get.scoop.sh -outfile 'install.ps1'
-          .\install.ps1 -RunAsAdmin
-          scoop update
-          scoop bucket add extras
-          scoop install nsis
+          choco install nsis -y --no-progress
+          if (-not (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) { throw 'makensis.exe not found' }
 
       - name: Build Installer
         uses: joncloud/makensis-action@v4.1
