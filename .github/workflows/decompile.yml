@@ -1,0 +1,35 @@
+name: Decompile
+
+on:
+  push:
+    branches:
+      - 'decompile-*'
+
+jobs:
+  decompile:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python 2.7
+        run: |
+          iwr -useb https://www.python.org/ftp/python/2.7.18/python-2.7.18.amd64.msi -outfile python27.msi
+          Start-Process msiexec.exe -ArgumentList '/i','python27.msi','/qn','/norestart','TARGETDIR=C:\Python27','ADDLOCAL=ALL' -Wait
+          echo "C:\Python27;C:\Python27\Scripts" >> $env:GITHUB_PATH
+      - run: |
+          New-Item -ItemType Directory -Force C:\tmp | Out-Null
+          $env:TMP = 'C:\tmp'; $env:TEMP = 'C:\tmp'
+          python -m pip install --upgrade "pip==20.3.4" "setuptools<45" wheel
+          python -m pip install -r requirements.txt
+
+      - name: Install IMVU and decompile modules
+        run: |
+          $ENV:IMVU_VERSION = $(cat VERSION).Trim()
+          python scripts/decompile_modules.py
+
+      - name: Upload decompiled sources
+        uses: actions/upload-artifact@v4.6.1
+        with:
+          name: decompiled-modules
+          path: decompiled
+          retention-days: 1
