@@ -2,3 +2,4 @@ from AccountPatch import AccountPatch
 from TelemetryPatch import TelemetryPatch
 from WindowsPatch import WindowsPatch
 from EnablePhotoModePatch import EnablePhotoModePatch
+from MemoryPatch import MemoryPatch
