@@ -25,6 +25,8 @@ MODULES = [
     'imvu/avatarwindow/windows',
     'imvu/platform/windows',
     'main/clientapp',
+    'imvu/scene/util',
+    'imvu/image',
 ]
 
 if __name__ == '__main__':
