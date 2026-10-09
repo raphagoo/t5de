@@ -54,7 +54,10 @@ jobs:
           Start-Process msiexec.exe -ArgumentList '/i','python27.msi','/qn','/norestart','TARGETDIR=C:\Python27','ADDLOCAL=ALL' -Wait
           echo "C:\Python27;C:\Python27\Scripts" >> $env:GITHUB_PATH
       - run: |
+          New-Item -ItemType Directory -Force C:\tmp | Out-Null
+          $env:TMP = 'C:\tmp'; $env:TEMP = 'C:\tmp'
           python --version
+          python -m pip install --upgrade "pip==20.3.4" "setuptools<45" wheel
           python -m pip install -r requirements.txt
 
       - name: Patch Installer
