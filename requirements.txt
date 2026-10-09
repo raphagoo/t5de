@@ -1,6 +1,6 @@
 autogui==0.1.8
 requests==2.27.1
-xdis
+xdis==6.1.1
 uncompyle6==3.9.2
 typing==3.10.0.0
 python-dotenv==0.18.0
