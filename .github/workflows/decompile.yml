@@ -25,6 +25,7 @@ jobs:
       - name: Install IMVU and decompile modules
         run: |
           $ENV:IMVU_VERSION = $(cat VERSION).Trim()
+          $ENV:PYTHONPATH = $PWD.Path
           python scripts/decompile_modules.py
 
       - name: Upload decompiled sources
