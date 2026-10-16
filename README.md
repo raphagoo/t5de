@@ -12,6 +12,8 @@ A modified IMVU client that unlocks useful features.
 * Use any product with `*use <id>` command
     - Note: Only other users with modified clients will see clothes
     worn this way. Furniture can be seen by mobile users as well.
+* Raised the frame rate cap from 30 to 60 FPS
+* Room radios stay off until you press play
 * Removed IMVU tracking features
   - Stop IMVU from fingerprinting your device
   - Stop crashes from sending reports to IMVU
@@ -49,11 +51,12 @@ Run the generated `T5DE-*.exe`
 
 The client is modified using a patch system. Patches are stored in the `patches` directory.
 
-There are currently three types of patches:
+There are currently four types of patches:
 
 * `interface` - Patches the interface, any HTML, CSS, or JS files which affect the UI
 * `python` - Patches the actual client Python code, any Python files which affect the client
 * `checksum` - Patches the checksums of the client files, used to bypass the client update system
+* `binary` - Patches the client's binary modules, any DLLs which affect the client
 
 **Patching**
 
