@@ -1,4 +1,5 @@
 from AccountPatch import AccountPatch
+from ProductLoaderPatch import ProductLoaderPatch
 from TelemetryPatch import TelemetryPatch
 from WindowsPatch import WindowsPatch
 from EnablePhotoModePatch import EnablePhotoModePatch
