@@ -49,10 +49,23 @@ jobs:
           echo "APP_VERSION=${{ env.APP_VERSION }}"
 
       - name: Setup Python 2.7
-        uses: LizardByte/setup-python-action@master
-        with:
-          python-version: '2.7'
-      - run: pip install -r requirements.txt
+        shell: pwsh
+        run: |
+          $msi = "$env:RUNNER_TEMP\python-2.7.18.amd64.msi"
+          $dir = "$env:RUNNER_TEMP\py27"
+          curl.exe -fsSL -o $msi https://www.python.org/ftp/python/2.7.18/python-2.7.18.amd64.msi
+          $p = Start-Process msiexec.exe -ArgumentList '/i', $msi, '/qn', '/norestart', "TARGETDIR=$dir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "msiexec exited with $($p.ExitCode)" }
+          & "$dir\python.exe" -m ensurepip
+          "PYTHON27=$dir" >> $env:GITHUB_ENV
+          "$dir" >> $env:GITHUB_PATH
+          "$dir\Scripts" >> $env:GITHUB_PATH
+
+      - name: Install dependencies
+        run: |
+          python --version
+          python -c "import sys; assert sys.version_info[:2] == (2, 7), sys.version"
+          python -m pip install -r requirements.txt
 
       - name: Patch Installer
         run: |

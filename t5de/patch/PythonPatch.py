@@ -1,5 +1,12 @@
 import os
 
+import xdis.op_imports
+
+# xdis has no opcode entry for Python 2.7.18, so decompiling under a 2.7.18
+# interpreter fails to resolve its own version. 2.7.18 shares 2.7.17's bytecode
+# magic (62211), so alias it before uncompyle6 imports xdis.std.
+xdis.op_imports.canonic_python_version.setdefault('2.7.18', '2.7.17')
+
 from uncompyle6 import decompile_file
 from py_compile import compile as compile_file
 
