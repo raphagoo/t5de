@@ -1,0 +1,23 @@
+from ...patch import InterfacePatch
+
+
+class AnimationSpeedPatch(InterfacePatch):
+    """
+    Shows the animation speed slider in Settings > Advanced.
+
+    The slider is fully wired up in the settings UI and drives the
+    frameIntervalMultiplier preference, which SceneWindow passes to the scene
+    viewer's FrameIntervalMaker to scale how far animations advance per frame.
+    IMVU gates both the slider and the preference on a legacy account id, so
+    anyone with a newer account gets no way to change animation speed and the
+    preferred value is ignored.
+    """
+
+    def __init__(self):
+        super(AnimationSpeedPatch, self).__init__()
+
+        self.register('ENABLE_ANIMATION_SPEED_SLIDER', 'settings/SettingsController.js',
+                      r"if \(imvu\.call\('getCustomerId'\) < 42000000\)\{")
+
+    def patch(self, context):
+        context.write('if (true) {', indent=1)

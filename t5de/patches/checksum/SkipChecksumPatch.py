@@ -7,4 +7,3 @@ class SkipChecksumPatch(ChecksumPatch):
         self.register('SKIP_LIBRARY', 'checksum.txt', 'library')
         self.register('SKIP_IMVUCONTENT', 'checksum.txt', 'imvuContent')
         self.register('SKIP_FINGERPRINT', 'checksum.txt', 'devicefingerprint')
-        self.register('SKIP_ZERO', 'checksum.txt', r'zero\.dll')
