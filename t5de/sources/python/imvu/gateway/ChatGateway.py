@@ -88,13 +88,31 @@ def _scene_state(instanceId=None):
 
 
 def set_scene_participants(instanceId, participants, looks=None, seats=None):
-    """Cache one room's scene roster so that session's participant loop can consume it."""
+    """Cache one room's scene roster so that session's participant loop can consume it.
+
+    Looks and seats are *merged* per user instead of replaced: the scene mount sends the
+    whole participant list on every update but only carries `look_products` for the people
+    whose state changed, so replacing the maps threw away everybody else's outfit and left
+    them dressed as they joined.
+    """
     state = _scene_state(instanceId)
+    present = set(p.get('userId') for p in participants if hasattr(p, 'get'))
+
+    previousLooks = state.get('looks') or {}
+    mergedLooks = dict((uid, pids) for uid, pids in previousLooks.items() if uid in present)
+    for uid, pids in (looks or {}).items():
+        if pids:
+            mergedLooks[uid] = pids
+
+    previousSeats = state.get('seats') or {}
+    mergedSeats = dict((uid, seat) for uid, seat in previousSeats.items() if uid in present)
+    mergedSeats.update(seats or {})
+
     state['list'] = participants
-    state['looks'] = looks or {}
-    state['seats'] = seats or {}
-    logger.info('t5de: scene roster cached for %r: %d participants, %d seats',
-                instanceId, len(participants), len(seats or {}))
+    state['looks'] = mergedLooks
+    state['seats'] = mergedSeats
+    logger.info('t5de: scene roster cached for %r: %d participants, %d looks, %d seats',
+                instanceId, len(participants), len(mergedLooks), len(mergedSeats))
 
 
 def clear_scene_participants(reason=None, instanceId=None):

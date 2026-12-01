@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 # uncompyle6 version 3.5.0
 # Python bytecode 2.7 (62211)
 # Decompiled from: Python 2.7.18 (v2.7.18:8d21aa21f2, Apr 20 2020, 13:25:05) [MSC v.1500 64 bit (AMD64)]
@@ -84,7 +85,9 @@ def _t5de_cache_scene(sessionWindow, state):
         if roster:
             set_scene_participants(instanceId, roster, looks, seats)
             logger.info('t5de: ROSTER%r', roster)
-            logger.info('t5de: LOOKS%r', looks)
+            # counts, not the pid lists: a full look is ~30 ids per person and used to push
+            # the interesting part of the line past the log's 512-character cut
+            logger.info('t5de: LOOKS %r', dict((uid, len(pids)) for uid, pids in looks.items()))
             logger.info('t5de: SEATS%r', seats)
     except Exception:
         logger.exception('t5de: scene cache failed')
@@ -317,12 +320,19 @@ class StateBroadcaster(TaskOwner):
             if not looks and not seats:
                 return
             window = self.__sessionWindow
+            # userId -> the pid tuple that avatar is currently wearing. A plain "already
+            # dressed" set was wrong: it dressed every avatar once, when it appeared, and
+            # then ignored the outfit changes the scene mount keeps publishing, so someone
+            # who changed clothes after joining kept the outfit they arrived in.
             applied = getattr(self, '_t5de_applied', None)
-            if applied is None:
-                applied = self._t5de_applied = set()
+            if not isinstance(applied, dict):
+                applied = self._t5de_applied = {}
             seated = getattr(self, '_t5de_seated', None)
             if seated is None:
                 seated = self._t5de_seated = {}
+            missingAvatars = getattr(self, '_t5de_missing_avatars', None)
+            if missingAvatars is None:
+                missingAvatars = self._t5de_missing_avatars = set()
             for userId in list(seats.keys()):
                 wanted = seats.get(userId)
                 if not wanted or seated.get(userId) == wanted:
@@ -343,7 +353,11 @@ class StateBroadcaster(TaskOwner):
                 except Exception:
                     logger.exception('t5de: setSeat failed for %r', userId)
             for userId in list(looks.keys()):
-                if userId in applied:
+                pids = tuple(looks.get(userId) or ())
+                if not pids:
+                    # never record "dressed in nothing": the look may arrive on a later poll
+                    continue
+                if applied.get(userId) == pids:
                     continue
                 pyAv = None
                 try:
@@ -351,15 +365,17 @@ class StateBroadcaster(TaskOwner):
                 except Exception:
                     pyAv = None
                 if pyAv is None:
+                    if userId not in missingAvatars:
+                        missingAvatars.add(userId)
+                        logger.info('t5de: no avatar yet for %r in %r - outfit deferred',
+                                    userId, instance)
                     continue
-                pids = looks.get(userId) or []
-                if not pids:
-                    applied.add(userId)
-                    continue
+                missingAvatars.discard(userId)
                 try:
                     window.applyOutfit(pyAv, ' '.join([str(p) for p in pids]), isOutfit=True)
-                    applied.add(userId)
-                    logger.info('t5de: applied outfit for %r: %r', userId, pids)
+                    applied[userId] = pids
+                    logger.info('t5de: applied outfit for %r: %d products%s', userId, len(pids),
+                                (' ' + str(list(pids[:8])) + '...') if len(pids) > 8 else ' ' + str(list(pids)))
                 except Exception:
                     logger.exception('t5de: applyOutfit failed for %r', userId)
         except Exception:
