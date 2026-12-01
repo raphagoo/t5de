@@ -285,9 +285,10 @@ $RECYCLE.BIN/
 [Ll]ib
 [Ll]ib64
 [Ll]ocal
-[Ss]cripts
 pyvenv.cfg
 pip-selfcheck.json
+# NOTE: the template's "[Ss]cripts" line was removed: it also matched this repository's own
+# scripts/ directory, so new files there (check_build.py) were silently never committed.
 
 ### Linux template
 *~
