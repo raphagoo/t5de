@@ -17,7 +17,7 @@ The installers are `t5de/patches/python/KitPythonPatch.py` and
 
 | module | what it adds |
 |---|---|
-| `imvu/gateway/ChatGateway.py` | live-room REST discovery, `room_list`, roster, chat channel, seat/leave publishing, room-card occupants, invitations, whispers, cache maintenance, asset-cache budget |
+| `imvu/gateway/ChatGateway.py` | live-room REST discovery, `room_list`, roster, chat channel, seat/leave publishing, room-card occupants (cached with an 8 s TTL, invalidated when the chat-rooms tab reopens), invitations, whispers, cache maintenance, asset-cache budget |
 | `im/StateBroadcaster.py` | IMQ subscriptions, roster/outfit/seat publishing, incoming chat dispatch |
 | `im/meet.py` | connecting to a room that has no chat server (live rooms), dispatcher registration, leave on close |
 | `imvu/mode/ChatRoomsMode.py` | live-room prefetch and the `t5deLiveRooms` / `t5deRoomOccupants` calls |

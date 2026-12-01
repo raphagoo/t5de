@@ -198,6 +198,14 @@ class ChatRoomsMode(ModeWithAd, ActiveObject):
         if active:
             self.getGeckoWindow().getWindow().callFunction('(function() modeActivate())', ())
             self.__serviceProvider.eventBus.fire(self, 'onActivateChatMode')
+            # Leaving and reopening the tab must not resurrect the rosters cached earlier in
+            # the session: mark them stale so the next room card walks the room again.
+            try:
+                from imvu.gateway.ChatGateway import mark_room_occupants_stale
+                stale = mark_room_occupants_stale()
+                logger.info('t5de: %d cached room roster(s) marked stale on tab activation', stale)
+            except Exception:
+                logger.exception('t5de: could not mark room rosters stale')
         else:
             self.__subUnsubToIMQOccupancy([], set(self.__listeners.keys()))
 
@@ -211,18 +219,19 @@ class ChatRoomsMode(ModeWithAd, ActiveObject):
     @imvuCallHandlers.register
     @t5de_safe_handler(default=None)
     def handle_t5deRoomOccupants(self, context, instanceId=None):
-        from imvu.gateway.ChatGateway import get_room_occupants_cached, fetch_room_occupants
+        """Roster for one live room: answer from the cache, refresh in the background."""
+        from imvu.gateway.ChatGateway import (get_fresh_room_occupants,
+                                              get_room_occupants_cached,
+                                              refresh_room_occupants_async,
+                                              )
         if not instanceId:
             return []
-        cached = get_room_occupants_cached(instanceId)
-        if cached is None:
-            try:
-                import thread
-                thread.start_new_thread(fetch_room_occupants, (instanceId,))
-            except Exception:
-                logger.exception('t5de: could not start occupants fetch')
-            return None
-        return cached
+        fresh = get_fresh_room_occupants(instanceId)
+        if fresh is not None:
+            return fresh
+        refresh_room_occupants_async(instanceId)
+        # A stale roster beats a blank one; None means "never walked, ask again after the refresh"
+        return get_room_occupants_cached(instanceId)
 
     @imvuCallHandlers.register
     @t5de_safe_handler(default=0)

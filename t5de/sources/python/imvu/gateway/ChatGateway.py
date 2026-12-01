@@ -845,11 +845,7 @@ def live_room_details(instanceIds):
                 if person.get('userId') in friends:
                     friendCount += 1
         else:
-            try:
-                import thread
-                thread.start_new_thread(fetch_room_occupants, (inst,))
-            except Exception:
-                logger.exception('t5de: could not start occupant read for %r', inst)
+            refresh_room_occupants_async(inst)
         details[inst] = {'presenters': presenters,
                          'friend_count': friendCount,
                          'favorite': bool(is_favorite(inst)),
@@ -1609,20 +1605,28 @@ def _t5de_get_json(network, auth, url):
     return status, doc, denorm, root
 
 
-def fetch_room_occupants(instanceId):
-    """room -> hangout_experience -> scene_experience participants (live rooms have no chat)."""
+def fetch_room_occupants(instanceId, force=False):
+    """room -> hangout_experience -> scene_experience participants (live rooms have no chat).
+
+    The roster is cached with a timestamp. One younger than `OCCUPANT_TTL_SECONDS` is reused
+    (the interface opens the same card several times in a row), an older one is walked again;
+    `force` skips the freshness check. A failed walk returns the previous roster instead of
+    blanking the card.
+    """
     key = 'occ:%s' % instanceId
     cache = _LIVE.setdefault('occupants', {})
-    if key in cache:
-        return cache[key]
+    stamps = _LIVE.setdefault('occupantStamps', {})
+    previous = cache.get(key)
+    if not force and occupant_roster_is_fresh(instanceId):
+        return previous
     result = []
     try:
         if not instanceId:
-            return result
+            return previous or result
         network = _LIVE.get('network')
         auth = _LIVE.get('auth')
         if not network or not auth:
-            return result
+            return previous or result
         roomUrl = 'https://api.imvu.com/room/room-%s' % instanceId
         status, _doc, denorm, root = _t5de_get_json(network, auth, roomUrl)
         rels = root.get('relations') or {}
@@ -1634,6 +1638,7 @@ def fetch_room_occupants(instanceId):
         _LIVE.setdefault('liveRoomFlags', {})[str(instanceId)] = bool(hangout)
         if not hangout:
             cache[key] = result
+            stamps[key] = time.time()
             return result
         _s2, _d2, _den2, exp = _t5de_get_json(network, auth, hangout)
         # authoritative queue / mount names for this room's occupancy counters
@@ -1681,21 +1686,97 @@ def fetch_room_occupants(instanceId):
                     break
             except Exception as e:
                 logger.info('t5de: occupants[%s] %s failed %r', instanceId, suffix, getattr(e, 'code', e))
-        for uid, d in parts.items():
+        # sorted: dict iteration order is arbitrary in Python 2 and the card should not
+        # shuffle people between two identical walks
+        for uid, d in sorted(parts.items()):
             result.append({'userId': uid,
                            'name': d.get('display_name') or d.get('avatarname') or str(uid),
                            'seat': d.get('seat_number'),
                            'presenter': True})
         cache[key] = result
+        stamps[key] = time.time()
         logger.info('t5de: occupants[%s] -> %d entries', instanceId, len(result))
     except Exception:
         logger.exception('t5de: occupants fetch failed for %s', instanceId)
+        if previous is not None:
+            # keep the last good roster: a transient REST failure must not empty the card
+            return previous
     return result
 
 
 def get_room_occupants_cached(instanceId):
     cache = _LIVE.get('occupants') or {}
     return cache.get('occ:%s' % instanceId)
+
+
+# How long a roster may be reused before the room card walks the room again. The walk is
+# room -> hangout -> experience -> cached_participants, three or four REST GETs (~2 s), so a
+# much shorter window would refetch on every hover while a longer one is what made a reopened
+# card list people who had already left.
+OCCUPANT_TTL_SECONDS = 8
+
+
+def occupant_roster_is_fresh(instanceId, maxAge=None):
+    """True when this room's roster was recorded recently enough to reuse."""
+    stamps = _LIVE.get('occupantStamps') or {}
+    stamp = stamps.get('occ:%s' % instanceId)
+    if stamp is None:
+        return False
+    maxAge = OCCUPANT_TTL_SECONDS if maxAge is None else maxAge
+    return (time.time() - stamp) < maxAge
+
+
+def get_fresh_room_occupants(instanceId, maxAge=None):
+    """The cached roster when it is still fresh, else None (the caller refetches)."""
+    if not occupant_roster_is_fresh(instanceId, maxAge=maxAge):
+        return None
+    return get_room_occupants_cached(instanceId)
+
+
+def mark_room_occupants_stale(instanceIds=None):
+    """Make cached rosters stale without dropping them, so the next card open refetches.
+
+    Called when the chat-rooms tab is (re)opened. The tiles keep drawing the roster they
+    already have (their occupancy counts come from the live mount, not from here), while the
+    room card walks the room again. Passing a list limits it to those rooms; no list marks
+    every room known so far.
+    """
+    known = _LIVE.get('occupants') or {}
+    stamps = _LIVE.setdefault('occupantStamps', {})
+    if instanceIds is None:
+        keys = set(known.keys())
+    else:
+        keys = set('occ:%s' % instanceId for instanceId in instanceIds)
+    changed = 0
+    for key in keys:
+        if key in known:
+            stamps[key] = 0
+            changed += 1
+    return changed
+
+
+def refresh_room_occupants_async(instanceId):
+    """Walk one room's roster off the main thread, at most one walk per room at a time."""
+    instanceId = str(instanceId)
+    fetching = _LIVE.setdefault('occupantFetching', set())
+    if instanceId in fetching:
+        return False
+
+    def run():
+        try:
+            fetch_room_occupants(instanceId, force=True)
+        finally:
+            fetching.discard(instanceId)
+
+    fetching.add(instanceId)
+    try:
+        import thread
+        thread.start_new_thread(run, ())
+        return True
+    except Exception:
+        fetching.discard(instanceId)
+        logger.exception('t5de: could not start occupant refresh for %r', instanceId)
+        return False
 
 
 def is_live_room(instanceId):
@@ -3156,10 +3237,11 @@ def _t5de_probe_card_hooks():
                     if info is not None:
                         inst = info.get('roomInstanceId') or info.get('room_instance_id')
                     if inst:
-                        occ = get_room_occupants_cached(inst)
+                        occ = get_fresh_room_occupants(inst)
                         if occ is None:
-                            # first open for this room: ~2.5s, then cached forever
-                            occ = fetch_room_occupants(inst)
+                            # first open, a stale roster, or the tab was just reopened:
+                            # walk the room (~2 s) and cache the answer with a timestamp
+                            occ = fetch_room_occupants(inst, force=True)
                         if not is_live_room(inst):
                             # An ordinary room gets an empty roster here too; injecting it
                             # would make the card render "live room with nobody in it" and

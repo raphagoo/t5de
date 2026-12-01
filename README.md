@@ -27,7 +27,8 @@ A modified IMVU client that unlocks useful features.
 * Join a live room as a presenter, next to the normal chat rooms
 * Live rooms appear in the chat-rooms list with live occupancy, and open from a room card
 * Live-room chat and whispers, reaching Desktop/mobile users and their replies coming back
-* Room-card occupants: name, country flag and seat, refreshed from the roster
+* Room-card occupants: name, country flag and seat, refreshed from the room every time the
+  card opens — including after closing and reopening the chat-rooms tab
 * Live-room invitations land in the notification center (sound, Join button)
 * Your outfit and seat are re-announced when somebody joins, so late joiners see you dressed
 
