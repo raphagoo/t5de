@@ -4,6 +4,6 @@ from InviteTimePatch import InviteTimePatch
 from ShopTogetherPatch import ShopTogetherPatch
 from AvatarCardPatch import AvatarCardPatch
 from ShopModePatch import ShopModePatch
-from RoomCardPatch import RoomCardPatch
+from KitInterfacePatch import KitInterfacePatch
 from RadioAutoPlayPatch import RadioAutoPlayPatch
 from AnimationSpeedPatch import AnimationSpeedPatch

@@ -1,11 +1,13 @@
 # T5DE
 
-![T5DE Workflow](https://github.com/dhkatz/t5de/actions/workflows/t5de.yml/badge.svg)
+![T5DE Workflow](https://github.com/raphagoo/t5de/actions/workflows/t5de.yml/badge.svg)
 [![](https://dcbadge.vercel.app/api/server/5zkJuKZVTK?style=flat)](https://discord.gg/5zkJuKZVTK)
 
 A modified IMVU client that unlocks useful features.
 
 **Features**
+
+*Classic client fixes*
 
 * Unlocked photo mode (including `*hiressnap` and `*hiresnobg`) in shop
 * New room filters: 'Non-Empty' and '1 Person'
@@ -20,9 +22,28 @@ A modified IMVU client that unlocks useful features.
 * Removed annoying 'Shop Together' upsell ads
 * See AP products regardless of status
 
+*Live rooms*
+
+* Join a live room as a presenter, next to the normal chat rooms
+* Live rooms appear in the chat-rooms list with live occupancy, and open from a room card
+* Live-room chat and whispers, reaching Desktop/mobile users and their replies coming back
+* Room-card occupants: name, country flag and seat, refreshed from the roster
+* Live-room invitations land in the notification center (sound, Join button)
+* Your outfit and seat are re-announced when somebody joins, so late joiners see you dressed
+
+*Caching*
+
+* Outfit textures are announced only when they change, instead of every minute
+* The texture cache is pruned least-recently-used instead of oldest-first, so nothing you
+  actually wear is thrown away
+* It lives next to your IMVU data (`%APPDATA%\IMVU\AssetCache`) instead of Windows'
+  Temporary Internet Files, where Storage Sense and the 330 MB Internet cache limit could
+  delete it, and it is allowed 2 GB instead of 250 MB
+
 # Install
 
-Download the latest release from the [Releases](https://github.com/dhkatz/t5de/releases) section.
+Download the latest release from the [Releases](https://github.com/raphagoo/t5de/releases)
+section and run `T5DE-*.exe`.
 
 # Build
 
@@ -37,15 +58,30 @@ You can also build the client yourself by cloning the repository.
 
 ```
 python -m pip install -r requirements.txt
-python -m t5de
+python -m t5de --patch
+python scripts/check_build.py IMVUClient
 makensis ./scripts/install.nsi
 ```
+
+`--patch` downloads and installs IMVU 554.8, copies it to `./IMVUClient`, and patches it.
 
 **Installing**
 
 Run the generated `T5DE-*.exe`
 
-**Development**
+**Verified at build time**
+
+`scripts/check_build.py` fails the build (and CI runs it) when:
+
+* `IMVUClient.exe` is not a 32-bit `LARGEADDRESSAWARE` image. IMVU's own binary ships with
+  that flag set, which is what gives the 32-bit client ~4 GB of address space instead of
+  2 GB; it matters once several live rooms are open. T5DE never rewrites the executable:
+  the file is catalog-signed, so changing a byte makes Windows treat it as an unrecognized
+  app and ask for elevation. The check exists so a release cannot silently lose the flag.
+* a whole-module patch is missing from `library.zip`, or an interface file in
+  `imvuContent.jar` does not match `t5de/sources`.
+
+# Development
 
 **Patches**
 
@@ -61,6 +97,12 @@ There are currently three types of patches:
 
 Writing a patch is as simple as creating a new file in the `patches` directory.
 
-Your patch must inherit from either `InterfacePatch`, `PythonPatch`, or `ChecksumPatch` 
+Your patch must inherit from either `InterfacePatch`, `PythonPatch`, or `ChecksumPatch`
 depending on the type of patch you are writing. You may also inherit from `Patch` if you want to create a custom patch type.
 Theoretically you could even inherit from multiple patch types, but make sure to call `super()` in the correct order.
+
+**Whole-file patches**
+
+Features that rewrite most of a file are kept in full under `t5de/sources` and installed by
+`KitPythonPatch` / `KitInterfacePatch` instead of as line replacements. See
+[`t5de/sources/README.md`](t5de/sources/README.md) for the layout and the list of modules.

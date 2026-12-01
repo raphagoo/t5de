@@ -1,0 +1,215 @@
+@import url(../../css/font.css);
+body {
+    margin-left: 0;
+    margin-top: -12px;
+    margin-bottom: -12px;
+    height: 100%;
+    overflow: hidden;
+}
+#tmpl {
+    display: none;
+    margin: 0;
+    
+}
+.data {
+    cursor: default;
+    background: black;
+    margin: 0;
+    width: 255px;
+    
+}
+.data .menu {
+    background: #595A59;
+    color: white;
+    height: 20px;
+    font-size: 12px;
+    width: 100%;
+    margin-top: 0px;
+    margin-left: auto;
+    margin-right: auto;
+}
+.data .menu ul {
+    list-style-type: none;
+    text-align: center;
+    padding: 0;
+    overflow: hidden;
+}
+.data .menu li {
+    display: inline-block;
+    padding-top: 2px;
+    padding-left: 0px;
+    padding-right: 20px;
+}
+.data .menu li:last-child {
+    padding-right: 0px;
+}
+.data .control {
+    font-size: 16px;
+    position: absolute;
+    left: 233px;
+    color: #32322E;
+    height: 3em;
+    width: 1em;
+}
+.data .control .mark-as-read {
+    position: absolute;
+    top: 5px;
+    right: 0;
+    border-style: solid;
+    border-color: transparent;
+    padding-left: 3px;
+    padding-right: 3px;
+}
+.data .control .turn-off{
+    position: absolute;
+    right: 0px;
+    top: 1.5em;
+    border-style: solid;
+    border-color: transparent;
+    padding-left: 3px;
+    padding-right: 3px;
+}
+.note.not-read:hover .control .turn-off,
+.note.not-read:hover .control .mark-as-read {
+    color: white;
+}
+.note.not-read:hover .control .turn-off:hover,
+.note.not-read:hover .control .mark-as-read:hover {
+    border-color: #A9A9A9;
+    border-style: solid;
+    padding-left: 3px;
+    padding-right: 3px;
+    color: white;
+}
+.note.rtp.not-read:hover .control .turn-off:hover,
+.note.rtp.not-read:hover .control .mark-as-read:hover,
+.note.rtp.not-read:hover .control .turn-off,
+.note.rtp.not-read:hover .control .mark-as-read {
+    color: #32322E;
+}
+.note .control .turn-off span.tooltip-text,
+.note .control .mark-as-read span.tooltip-text {
+    position: absolute;
+    top: -25px;
+    right: -3px;
+    visibility: hidden;
+    background-color: #A9A9A9;
+    color: black;
+    padding: 5px;
+}
+.note.not-read:hover .control .turn-off:hover span.tooltip-text,
+.note.not-read:hover .control .mark-as-read:hover span.tooltip-text {
+    visibility: visible;
+}
+.data .note.not-read {
+    color: white;
+}
+.data .note {
+    color: #ACAC9A;
+}
+.note:hover .control .turn-off:hover,
+.note:hover .control .mark-as-read:hover,
+.note:hover .control .turn-off,
+.note:hover .control .mark-as-read {
+    border-color: transparent;
+    color: #32322E;
+}
+.note.read:hover .control .turn-off:hover span.tooltip-text,
+.note.read:hover .control .mark-as-read:hover span.tooltip-text {
+    visibility: hidden;
+}
+.data .footer {
+    background: #595A59;
+    color: white;
+    text-align: center;
+    height: 24px;
+}
+.data .link {
+    cursor: pointer;
+}
+.data .items {
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+.note .top{
+    height: 4px;
+}
+.note .divider {
+    background-color: black;
+    height: 2px;
+}
+
+.note .friend_pic {
+    width: 40px;
+    height:55px;
+    float: left;
+    margin-right: 7px;
+    margin-left: 7px;
+    margin-top: 7px;
+    background-color: light-gray;
+    -moz-background-size: contain;
+}
+.note .msg {
+    float: left;
+    width: 197px;
+    height: 73px;
+    margin-top: 5px;
+}
+.note {
+    background: #32322E;
+    width: 255px;
+    height: 115px;
+    color: white;
+}
+
+.note.rtp .friend_pic,
+.note.rtp {
+    background: #E5E5E5;
+
+}
+.note.rtp .title,
+.note.rtp .comment {
+    margin: 10px;
+}
+.hd .title {
+    font-size: 14px;
+    height: 1.2em;
+    overflow: hidden;
+    width: 175px;
+}
+.note.rtp .hd .title {
+    color: black;
+}
+.bd .comment {
+    font-size: 11px;
+    height: 44px;
+    overflow: hidden;
+}
+.ft {
+    display: none;
+}
+.ft hr {
+    width: 80%;
+}
+.ft .ignore,
+.ft .invite,
+.ft .accept,
+.ft .show,
+.ft .play,
+.ft .join,
+.ft .close {
+    display: none;
+    cursor: pointer;
+}
+.ft ul {
+    width: 100%;
+    list-style: none;
+    margin: 0;
+}
+.ft li {
+    font-size: 13px;
+    float: left;
+    margin-right: 12px;
+    margin-bottom: 10px;
+    text-align: center;
+}

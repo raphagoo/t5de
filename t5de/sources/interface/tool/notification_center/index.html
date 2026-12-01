@@ -1,0 +1,77 @@
+<!DOCTYPE HTML>
+<html><head>
+<meta http-equiv="content-type" content="text/html; charset=ISO-8859-1">
+
+
+    <script src="../../js/jquery-1.6.js"></script>
+    
+    <link rel="stylesheet" type="text/css" href="style.css">
+
+    <script src="../../js/imvu.js"></script>
+    <script src="../../js/http.js"></script>
+    <script src="../../js/eventbus.js"></script>
+    <script src="../../js/EventLoop.js"></script>
+    <script src="../../js/underscore.js"></script>
+    <script src="../../js/Promise.js"></script>
+    <script src="../../js/Rest.js"></script>
+    <script src="NotificationCenterTool.js"></script>
+</head><body id="notifications">
+    <div id="tmpl">
+        <div class="control">
+            <div class="mark-as-read"><span class="action"><script id="inline_translate">_iT("o", "inline_translate")</script></span><span class="tooltip-text"><script id="inline_translate">_iT("Mark&nbsp;as&nbsp;Read", "inline_translate")</script></span></div>
+        </div>
+        <div class="top"></div>
+        <div class="divider"></div>
+        <div class="friend_pic"></div>
+        <div class="msg">
+            <div class="hd">
+                <div class="title"></div>
+            </div>
+            <div class="bd">
+                <div class="comment"></div>
+             </div>
+             <div class="ft">
+                 <hr>
+                 <ul>
+                     <li class="ignore"><script id="inline_translate">_iT("Ignore", "inline_translate")</script></li>
+                     <li class="invite"><script id="inline_translate">_iT("Invite", "inline_translate")</script></li>
+                     <li class="accept"></li>
+                     <li class="show"><script id="inline_translate">_iT("Show", "inline_translate")</script></li>
+                     <li class="play"><script id="inline_translate">_iT("Play", "inline_translate")</script></li>
+                     <li class="join"><script id="inline_translate">_iT("Join", "inline_translate")</script></li>
+                     <li class="close"><script id="inline_translate">_iT("Close", "inline_translate")</script></li>
+                 </ul>
+             </div>
+         </div>
+    </div>
+    <div class="data">
+        <div class="menu">
+            <ul>
+                <li><b><script id="inline_translate">_iT("Notifications", "inline_translate")</script></b></li>
+                <li><span class="link mark-all-read"><script id="inline_translate">_iT("Mark all as read", "inline_translate")</script></span></li>
+                <li><span class="link show-settings"><script id="inline_translate">_iT("Settings", "inline_translate")</script></span></li>
+            </ul>
+        </div>
+        <div class="items"></div>
+        <div class="footer"><span class="link see-all"><script id="inline_translate">_iT("See All", "inline_translate")</script></span></div>
+    </div>
+<script>
+if (IMVU.runJS()) {
+    var Promise = new IMVU.PromiseFactory(IMVU.EventLoop);
+    var Rest = new IMVU.Rest(Promise, XMLHttpRequest, imvu);
+    IMVU.Client.NotificationCenterTool= new NotificationCenterTool({
+        el:'tool',
+        imvu: imvu,
+        rest: Rest,
+        $root: $('#notifications'),
+        eventBus:IMVU.Client.EventBus,
+        Promise: Promise,
+        XMLHttpRequest: XMLHttpRequest
+    });
+    if (IMVU.IS_FIREFOX) {
+        IMVU.Client.NotificationCenterTool.reload();
+    }
+}
+</script>
+
+</body></html>

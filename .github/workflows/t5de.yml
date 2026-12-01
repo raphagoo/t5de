@@ -73,6 +73,9 @@ jobs:
         run: |
           python -m t5de --patch
 
+      - name: Check Build
+        run: python scripts/check_build.py IMVUClient
+
       - name: Install NSIS
         run: choco install nsis --no-progress -y
 

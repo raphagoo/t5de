@@ -1,5 +1,6 @@
 from AccountPatch import AccountPatch
 from AnimationSpeedPatch import AnimationSpeedPatch
+from KitPythonPatch import KitPythonPatch
 from ProductLoaderPatch import ProductLoaderPatch
 from TelemetryPatch import TelemetryPatch
 from WindowsPatch import WindowsPatch
