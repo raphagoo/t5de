@@ -16,6 +16,7 @@ A modified IMVU client that unlocks useful features.
     worn this way. Furniture can be seen by mobile users as well.
 * Animation speed slider in Settings > Advanced
 * Room radios stay off until you press play
+* Access Pass products and outfits stay visible and wearable in non-AP rooms
 * Removed IMVU tracking features
   - Stop IMVU from fingerprinting your device
   - Stop crashes from sending reports to IMVU

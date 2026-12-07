@@ -1,3 +1,4 @@
+from AccessPassPatch import AccessPassPatch
 from AccountPatch import AccountPatch
 from AnimationSpeedPatch import AnimationSpeedPatch
 from KitPythonPatch import KitPythonPatch
