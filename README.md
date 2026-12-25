@@ -65,7 +65,7 @@ python scripts/check_build.py IMVUClient
 makensis ./scripts/install.nsi
 ```
 
-`--patch` downloads and installs IMVU 554.8, copies it to `./IMVUClient`, and patches it.
+`--patch` downloads and installs IMVU 554.10, copies it to `./IMVUClient`, and patches it.
 
 **Installing**
 

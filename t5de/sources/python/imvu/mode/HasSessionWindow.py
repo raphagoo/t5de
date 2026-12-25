@@ -1,8 +1,8 @@
 # uncompyle6 version 3.5.0
 # Python bytecode 2.7 (62211)
 # Decompiled from: Python 2.7.18 (v2.7.18:8d21aa21f2, Apr 20 2020, 13:25:05) [MSC v.1500 64 bit (AMD64)]
-# Embedded file name: imvu\mode\HasSessionWindow.pyo
-# Compiled at: 2026-07-09 00:43:43
+# Embedded file name: D:\a\t5de\t5de\library\imvu\mode\HasSessionWindow.py
+# Compiled at: 2026-12-07 21:13:05
 import logging
 logger = logging.getLogger('imvu.' + __name__)
 from .Mode import Mode
@@ -126,8 +126,10 @@ class HasSessionWindow(EventSink):
                 yield Return(None)
         except Exception:
             logger.exception('t5de: audience-room check failed')
+
         self.__serviceProvider.dialogManager.showModal(self.window, imvu.dialog.AlertDialog(self.__serviceProvider.translationTable.LS('Sorry!'), self.__serviceProvider.translationTable.LS('We are experiencing problems at this time getting you into the room. Please wait a few minutes and try again. Thank you for your patience.')))
         self.__modeManager.closeMode(self.modeId)
+        return
 
     def __handleWindowClosed(self, event):
         self.__modeManager.closeMode(self.modeId)
@@ -278,8 +280,7 @@ class HasSessionWindow(EventSink):
 
         @task
         def __createRoomWidget():
-            self.__roomWidget = yield self.__serviceProvider.create(RoomWidget, title=title, roomInstanceId=roomInstanceId, roomInfo=roomInfo, tabState={'widget_names': list(widgetNames), 
-               'activate_tab': activateTab, 
+            self.__roomWidget = yield self.__serviceProvider.create(RoomWidget, title=title, roomInstanceId=roomInstanceId, roomInfo=roomInfo, tabState={'widget_names': list(widgetNames), 'activate_tab': activateTab, 
                'show': show})
             self.sessionWindow.addHtmlOverlay(self.__roomWidget)
             self.showRoomWidget(show)

@@ -1,8 +1,8 @@
 # uncompyle6 version 3.5.0
 # Python bytecode 2.7 (62211)
 # Decompiled from: Python 2.7.18 (v2.7.18:8d21aa21f2, Apr 20 2020, 13:25:05) [MSC v.1500 64 bit (AMD64)]
-# Embedded file name: im\meet.pyo
-# Compiled at: 2026-09-01 00:13:01
+# Embedded file name: D:\a\t5de\t5de\library\im\meet.py
+# Compiled at: 2026-12-07 21:13:05
 import logging, xmlrpclib, json
 from im import session
 from imvu.task import task, Start, Sleep, Event, WaitForEvent, TaskTimeout, Return, Queue as TaskQueue, Semaphore, TaskOwner, RunUntilComplete, ActiveObject
@@ -186,8 +186,10 @@ class DirectConnectSession(im.session.ImSession, TaskOwner, MQListener):
             leave_live_room(getattr(self, 'roomInstanceId_', None))
         except Exception:
             logger.exception('t5de: could not send leave for live room')
+
         self.__serviceProvider.taskScheduler.scheduleTask(self.__reportChatTermination(self.__serviceProvider.chatGateway, self.userId_, self.chatId_), executionPolicy=RunUntilComplete)
         self.__markClosed()
+        return
 
     def __markClosed(self):
         self._log('__markClosed')
@@ -211,12 +213,12 @@ class DirectConnectSession(im.session.ImSession, TaskOwner, MQListener):
 
         @task
         def initialize():
-            # a room session is starting: the cached live roster belongs to *that* room
             try:
                 from imvu.gateway.ChatGateway import note_room_entry
                 note_room_entry(getattr(self, 'roomInstanceId_', None))
             except Exception:
                 logger.exception('t5de: could not note room entry')
+
             connected = yield self.__connectToChat(private=private)
             if not connected:
                 try:
@@ -227,8 +229,10 @@ class DirectConnectSession(im.session.ImSession, TaskOwner, MQListener):
                         connected = True
                 except Exception:
                     logger.exception('t5de: audience post-connect check failed')
+
             if connected:
                 self.__setupPostConnectTasks()
+            return
 
         self.attachTask(initialize())
 
@@ -314,6 +318,7 @@ class DirectConnectSession(im.session.ImSession, TaskOwner, MQListener):
                         break
                 except Exception:
                     logger.exception('t5de: audience retry check failed')
+
                 yield Sleep((0.5 + self.waitingScale_ * 0.5) * attempts)
                 continue
             else:
@@ -405,6 +410,7 @@ class DirectConnectSession(im.session.ImSession, TaskOwner, MQListener):
                     self.__showUnsentMessage(msg['message'])
 
             return
+            return
 
     def __t5de_sendTarget(self):
         """Where this session's messages go: its own chat queue, or its own live channel.
@@ -414,15 +420,17 @@ class DirectConnectSession(im.session.ImSession, TaskOwner, MQListener):
         """
         if self.__queueName:
             return (self.__queueName, 'messages')
-        try:
-            from imvu.gateway.ChatGateway import get_live_queue
-            queue, mount = get_live_queue(getattr(self, 'roomInstanceId_', None))
-            if queue and mount:
-                return (queue, mount)
-            logger.info('t5de: no live channel for %r yet', getattr(self, 'roomInstanceId_', None))
-        except Exception:
-            logger.exception('t5de: could not resolve the live send target')
-        return (self.__queueName, 'messages')
+        else:
+            try:
+                from imvu.gateway.ChatGateway import get_live_queue
+                queue, mount = get_live_queue(getattr(self, 'roomInstanceId_', None))
+                if queue and mount:
+                    return (queue, mount)
+                logger.info('t5de: no live channel for %r yet', getattr(self, 'roomInstanceId_', None))
+            except Exception:
+                logger.exception('t5de: could not resolve the live send target')
+
+            return (self.__queueName, 'messages')
 
     @task
     def _sendOutgoingMessages(self):
@@ -438,6 +446,7 @@ class DirectConnectSession(im.session.ImSession, TaskOwner, MQListener):
             set_live_dispatcher(self.__dispatcher, getattr(self, 'roomInstanceId_', None))
         except Exception:
             logger.exception('t5de: could not register dispatcher for live chat')
+
         try:
             while True:
                 if self.__queueName and not self.__serviceProvider.mqManager.isConnected():
@@ -565,8 +574,7 @@ class DirectConnectSession(im.session.ImSession, TaskOwner, MQListener):
         if partnerId == self.userId_:
             yield Return({'response': 'decline', 'reason': 'You cannot invite yourself to a chat'})
         yield self.__chatConnectedEvent.wait()
-        args = {'userId': self.userId_, 
-           'partnerId': partnerId, 
+        args = {'userId': self.userId_, 'partnerId': partnerId, 
            'chatId': self.chatId_ or 0, 
            'location': self.location}
         if inviteId is not None:
@@ -584,8 +592,7 @@ class DirectConnectSession(im.session.ImSession, TaskOwner, MQListener):
         reason = reason[10:]
         partnerName = yield self.__serviceProvider.avatarInfoManager.getAvatarName(inviteeId)
         dialog = InvitationDeclinedDialog()
-        dialog.dialogInfo = {'title': LString('Invitation declined'), 
-           'message': self.__serviceProvider.translationTable.FLS('{avatarname} is currently: ', avatarname=partnerName) + self.__serviceProvider.translationTable.FLS('{awayMessage!r}.  Would you like to leave a note?', awayMessage=reason if reason else ''), 
+        dialog.dialogInfo = {'title': LString('Invitation declined'), 'message': self.__serviceProvider.translationTable.FLS('{avatarname} is currently: ', avatarname=partnerName) + self.__serviceProvider.translationTable.FLS('{awayMessage!r}.  Would you like to leave a note?', awayMessage=reason if reason else ''), 
            'defaultValue': ''}
         user_message = self.__serviceProvider.dialogManager.showModal(self.__parentHwnd, dialog)
         if not user_message:
@@ -757,8 +764,7 @@ class JoinRoomSession(DirectConnectSession):
         self.__parentHwnd = parentHwnd
         self.__private = private
         self.__autoBootWhenOwnerLeaves = autoBootWhenOwnerLeaves
-        self.reasons_ = {ERROR_PUBLIC_ROOM_CLIENT_VERSION_OLD: self.__serviceProvider.translationTable.LS('Your client version is too old, please upgrade to the latest version.'), 
-           ERROR_PUBLIC_ROOM_AGE_LIMIT: self.__serviceProvider.translationTable.LS('You are too young to join a chat room chat.'), 
+        self.reasons_ = {ERROR_PUBLIC_ROOM_CLIENT_VERSION_OLD: self.__serviceProvider.translationTable.LS('Your client version is too old, please upgrade to the latest version.'), ERROR_PUBLIC_ROOM_AGE_LIMIT: self.__serviceProvider.translationTable.LS('You are too young to join a chat room chat.'), 
            ERROR_PUBLIC_ROOM_CLOSED: self.__serviceProvider.translationTable.LS('The room is currently closed.'), 
            ERROR_PUBLIC_ROOM_BOOTED: self.__serviceProvider.translationTable.LS('You have been kicked out of the room.  Cannot rejoin within 20 minutes.'), 
            ERROR_PUBLIC_ROOM_FULL: self.__serviceProvider.translationTable.LS('The room is full.'), 
@@ -846,8 +852,7 @@ class JoinRoomSession(DirectConnectSession):
 
         @task
         def boot():
-            yield self.__serviceProvider.chatGateway.bootOutOfChat({'userId': userId, 
-               'roomInstanceId': self.roomInstanceId_})
+            yield self.__serviceProvider.chatGateway.bootOutOfChat({'userId': userId, 'roomInstanceId': self.roomInstanceId_})
             self._updateParticipantEvent.set()
 
         self.attachTask(boot())
@@ -868,6 +873,7 @@ class JoinRoomSession(DirectConnectSession):
                 text = self.__serviceProvider.translationTable.FLS('{0}', errorExplanation)
             self.__serviceProvider.dialogManager.showModal(self.__parentHwnd, imvu.dialog.ConfirmationDialog(title, text))
             self.endSession()
+            return
             return
 
     def _showStillWaitingMsg(self):
@@ -919,8 +925,7 @@ def _handleInvite(serviceProvider, invite, userId, decisionCallback, startChatCa
     if decision is InviteDecision.ACCEPT:
         logger.info('Accepting chat invitation')
         try:
-            result = yield serviceProvider.chatGateway.acceptInvite({'userId': userId, 
-               'inviteId': inviteId, 
+            result = yield serviceProvider.chatGateway.acceptInvite({'userId': userId, 'inviteId': inviteId, 
                'chatId': chatId})
             if result.get('expired'):
                 message = serviceProvider.translationTable.LS('Sorry, the invite has expired and the room is unavailable')
@@ -934,17 +939,14 @@ def _handleInvite(serviceProvider, invite, userId, decisionCallback, startChatCa
         else:
             logger.info('acceptInvite returned %s', result)
             participants = []
-            for participant in (participantInfos or []):
+            for participant in participantInfos or []:
                 try:
                     participants.append(int(participant['userId']))
                 except Exception:
                     logger.info('t5de: unreadable participant entry %r', participant)
+
             if not participants:
-                # An audience/private room can report no participants at all (its chat lives
-                # on the experience, not on chat.php). acceptInvite already succeeded, so open
-                # the room instead of telling the user the inviter has left the chat.
-                logger.info('t5de: no participant list for chat %r - joining the invite anyway',
-                            chatId)
+                logger.info('t5de: no participant list for chat %r - joining the invite anyway', chatId)
                 startChatCallback(partnerId, result)
             elif partnerId in participants:
                 startChatCallback(partnerId, result)
@@ -956,8 +958,7 @@ def _handleInvite(serviceProvider, invite, userId, decisionCallback, startChatCa
     elif decision is InviteDecision.DECLINE or decision is InviteDecision.REJECTED:
         logger.info('Declining chat invitation')
         try:
-            yield serviceProvider.chatGateway.declineInvite({'userId': userId, 'inviteId': inviteId, 
-               'reason': reason, 
+            yield serviceProvider.chatGateway.declineInvite({'userId': userId, 'inviteId': inviteId, 'reason': reason, 
                'chatId': chatId, 
                'status': 'rejected' if decision is InviteDecision.REJECTED else 'declined'})
         except networkExceptions:
@@ -1001,7 +1002,6 @@ class MeetSomeoneSession(DirectConnectSession):
             return self.participants_[0]
         else:
             return
-            return
 
     def getActivity(self):
         return 'Chat now-' + self.__roomInstanceId
@@ -1029,8 +1029,7 @@ class MeetSomeoneSession(DirectConnectSession):
     def getOrMakeChat(self, inviteId=None, private=None):
         filter = self.__chatNowParams_.get('filter', 'surprise')
         activity = 'Chat now-' + filter
-        args = {'userId': self.userId_, 'version': __version__, 
-           'activity': activity, 
+        args = {'userId': self.userId_, 'version': __version__, 'activity': activity, 
            'chatId': self.chatId_ or 0, 
            'private': private or True, 
            'chatNowParams': self.__chatNowParams_}

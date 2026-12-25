@@ -1,5 +1,9 @@
-# -*- coding: utf-8 -*-
-"""T5DE: keep the client's extracted-texture cache out of Temporary Internet Files.
+# uncompyle6 version 3.5.0
+# Python bytecode 2.7 (62211)
+# Decompiled from: Python 2.7.18 (v2.7.18:8d21aa21f2, Apr 20 2020, 13:25:05) [MSC v.1500 64 bit (AMD64)]
+# Embedded file name: D:\a\t5de\t5de\library\imvu\fs\windows.py
+# Compiled at: 2026-12-07 21:13:05
+r"""T5DE: keep the client's extracted-texture cache out of Temporary Internet Files.
 
 Original (decompiled, 554.8):
 
@@ -9,7 +13,7 @@ Original (decompiled, 554.8):
 
 `imvu.cfl.AssetCache` keeps every extracted texture in `<cacheDirectory>/assets`, and
 `imvu.fs.getCacheFileSystem()` is exactly that directory. CSIDL_INET_CACHE is
-`%LOCALAPPDATA%\\Microsoft\\Windows\\INetCache` - the browser cache - so three different
+`%LOCALAPPDATA%\Microsoft\Windows\INetCache` - the browser cache - so three different
 things delete the client's textures behind its back:
 
 * Storage Sense with "delete temporary files that apps aren't using";
@@ -25,12 +29,9 @@ back to the original location if it cannot be created. Everything else is unchan
 """
 import sys, os, win32con, win32api, win32file, pywintypes
 from . import READ
-
-# t5de: marker so verify.py can tell this module apart from the stock one
 T5DE_MARKER = 't5de: private asset cache'
 MemoryMapError = WindowsError if sys.version.startswith('2.6') else ValueError
 FILE_APPEND_DATA = 4
-
 
 def getSpecialDirectory(csidl, relative='.', getFolderPath=None):
     from win32com.shell import shell
@@ -43,7 +44,7 @@ def getSpecialDirectory(csidl, relative='.', getFolderPath=None):
 
 
 def getCacheDirectory():
-    """t5de: %APPDATA%\\IMVU\\AssetCache instead of the Internet cache."""
+    r"""t5de: %APPDATA%\IMVU\AssetCache instead of the Internet cache."""
     from win32com.shell import shellcon
     try:
         return getSpecialDirectory(shellcon.CSIDL_APPDATA, os.path.join('IMVU', 'AssetCache'))
@@ -83,8 +84,7 @@ def openFile(path, mode, share):
     else:
         cd = win32con.OPEN_EXISTING
     try:
-        file_handle = win32file.CreateFileW(path, desiredAccess, shareMode, None, cd,
-                                            win32con.FILE_ATTRIBUTE_NORMAL, None)
+        file_handle = win32file.CreateFileW(path, desiredAccess, shareMode, None, cd, win32con.FILE_ATTRIBUTE_NORMAL, None)
     except pywintypes.error as e:
         raise IOError(e)
 
@@ -106,7 +106,4 @@ def getActualCaseOfFile(file):
 
 
 def getUntrackedHandle(fileSystem, filename):
-    return win32file.CreateFile(fileSystem.getRealFileSystemPath(filename),
-                                win32file.GENERIC_READ,
-                                win32file.FILE_SHARE_READ | win32file.FILE_SHARE_WRITE,
-                                None, win32file.OPEN_EXISTING, 0, 0)
+    return win32file.CreateFile(fileSystem.getRealFileSystemPath(filename), win32file.GENERIC_READ, win32file.FILE_SHARE_READ | win32file.FILE_SHARE_WRITE, None, win32file.OPEN_EXISTING, 0, 0)

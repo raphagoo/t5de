@@ -35,6 +35,6 @@ The installers are `t5de/patches/python/KitPythonPatch.py` and
 
 ## Editing these
 
-They are decompiled 554.8 sources: keep them Python 2.7 compatible, and remember that a
+They are decompiled 554.8 sources (the whole-file modules are unchanged in 554.10): keep them Python 2.7 compatible, and remember that a
 client update replaces `library.zip` and the jar, so a new IMVU build means re-decompiling
 and re-applying the change (see `scripts/decompile.py`).

@@ -1,8 +1,8 @@
-# T5DE patch: decompiled from 554.8, adds the live-room invite popup hook.
+# uncompyle6 version 3.5.0
 # Python bytecode 2.7 (62211)
-# Source of truth: _t5de_kit/PATCH_NOTES.md (live-room invitations).
-# Embedded file name: imvu\gecko\StandardGeckoListener.pyo
-# Compiled at: 2026-04-09 03:06:21
+# Decompiled from: Python 2.7.18 (v2.7.18:8d21aa21f2, Apr 20 2020, 13:25:05) [MSC v.1500 64 bit (AMD64)]
+# Embedded file name: D:\a\t5de\t5de\library\imvu\gecko\StandardGeckoListener.py
+# Compiled at: 2026-12-07 21:13:05
 import sys, weakref, imvu.config, imvu.language, imvu.network, imvu.program, imvu.service
 from imvu import libzero
 from .handlerlist import HandlerList
@@ -210,7 +210,7 @@ class StandardGeckoListener(object):
         try:
             module = sys.modules.get('imvu.gateway.ChatGateway')
             if module is None:
-                import imvu.gateway.ChatGateway  # noqa: F401
+                import imvu.gateway.ChatGateway
                 module = sys.modules.get('imvu.gateway.ChatGateway')
             if module is None:
                 return False
@@ -218,6 +218,8 @@ class StandardGeckoListener(object):
         except Exception:
             logger.exception('t5de: could not pop the pending live-room invite')
             return False
+
+        return
 
     def __repr__(self):
         return '<StandardGeckoListener>'

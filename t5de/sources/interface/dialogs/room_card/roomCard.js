@@ -202,7 +202,28 @@ RoomCard.prototype = {
             item.text('');
             occupantList.append(item);
         }
-        this.updateFullness(this.t5deIsLive ? this.t5deOccupants.length : 0, maxOccupancy);
+        this.updateFullness(this.t5deIsLive ? this.t5dePresenterCount() : 0, maxOccupancy);
+    },
+
+    // T5DE: only presenters occupy the room's capacity; viewers are listed separately.
+    t5dePresenterCount: function() {
+        var list = this.t5deOccupants || [], count = 0;
+        for (var i = 0; i < list.length; i++) {
+            if (!list[i] || list[i].presenter !== false) {
+                count++;
+            }
+        }
+        return count;
+    },
+
+    t5deViewerCount: function() {
+        var list = this.t5deOccupants || [], count = 0;
+        for (var i = 0; i < list.length; i++) {
+            if (list[i] && list[i].presenter === false) {
+                count++;
+            }
+        }
+        return count;
     },
 
     updateFullness: function(participants, max) {
@@ -301,12 +322,22 @@ RoomCard.prototype = {
                 this.maxOccupancy = max;
             }
         }
-        this.roomInfo.num_participants = occupants.length;
-        this.updateFullness(occupants.length, max);
+        var presenterCount = this.t5dePresenterCount();
+        var viewerCount = this.t5deViewerCount();
+        this.roomInfo.num_participants = presenterCount;
+        this.updateFullness(presenterCount, max);
 
         if (results) {
-            $('#visitors-count').text((results.visitors_count && results.visitors_count >= 0) ? results.visitors_count : "N/A");
+            // for a live room the legacy visitors_count is not meaningful: show our own
+            // viewer count (audience members who are not on stage) instead
+            if (typeof viewerCount === 'number') {
+                $('#visitors-count').text(viewerCount);
+            } else {
+                $('#visitors-count').text((results.visitors_count && results.visitors_count >= 0) ? results.visitors_count : "N/A");
+            }
             $('#boot-count').text((results.boot_count && results.boot_count >= 0) ? results.boot_count : "N/A");
+        } else if (typeof viewerCount === 'number') {
+            $('#visitors-count').text(viewerCount);
         }
 
         this.t5deRequestAvatarInfos();
@@ -314,7 +345,8 @@ RoomCard.prototype = {
 
         // evidence for IMVULog.log (the card itself is not inspectable from Python)
         if (typeof IMVU !== 'undefined' && IMVU.log) {
-            IMVU.log('t5de: room card drew ' + occupants.length + ' live occupants for ' + (this.roomInstanceId || '?'));
+            IMVU.log('t5de: room card drew ' + presenterCount + ' presenters and ' + viewerCount +
+                     ' viewers (fullness ' + presenterCount + '/' + max + ') for ' + (this.roomInstanceId || '?'));
         }
     },
 

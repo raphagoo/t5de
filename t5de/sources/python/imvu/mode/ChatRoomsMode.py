@@ -1,8 +1,8 @@
 # uncompyle6 version 3.5.0
 # Python bytecode 2.7 (62211)
 # Decompiled from: Python 2.7.18 (v2.7.18:8d21aa21f2, Apr 20 2020, 13:25:05) [MSC v.1500 64 bit (AMD64)]
-# Embedded file name: imvu\mode\ChatRoomsMode.pyo
-# Compiled at: 2026-04-09 03:06:21
+# Embedded file name: D:\a\t5de\t5de\library\imvu\mode\ChatRoomsMode.py
+# Compiled at: 2026-12-07 21:13:05
 from imvu.task import task, Return, ActiveObject, activemethod
 from .ModeWithAd import ModeWithAd
 from imvu.imq.MQManager import MQListener
@@ -13,9 +13,7 @@ from imvu.event import EventBus
 from imvu.client.hintmanager import HintManager, GeckoHint
 from imvu.util import dpi
 logger = logging.getLogger('imvu.' + __name__)
-
 T5DE_HANDLER_FAILURES = {}
-
 
 def t5de_safe_handler(default=None, disableAfter=5):
     """Keep a patch handler from taking the client down.
@@ -27,6 +25,7 @@ def t5de_safe_handler(default=None, disableAfter=5):
     """
 
     def decorate(fn):
+
         def handler(self, context, *args, **kwargs):
             name = fn.__name__
             if T5DE_HANDLER_FAILURES.get(name, 0) >= disableAfter:
@@ -35,11 +34,9 @@ def t5de_safe_handler(default=None, disableAfter=5):
                 return fn(self, context, *args, **kwargs)
             except Exception:
                 T5DE_HANDLER_FAILURES[name] = T5DE_HANDLER_FAILURES.get(name, 0) + 1
-                logger.exception('t5de: handler %r failed (%d time(s))', name,
-                                 T5DE_HANDLER_FAILURES[name])
+                logger.exception('t5de: handler %r failed (%d time(s))', name, T5DE_HANDLER_FAILURES[name])
                 if T5DE_HANDLER_FAILURES[name] >= disableAfter:
-                    logger.error('t5de: handler %r disabled after %d failures', name,
-                                 T5DE_HANDLER_FAILURES[name])
+                    logger.error('t5de: handler %r disabled after %d failures', name, T5DE_HANDLER_FAILURES[name])
                 return default
 
         handler.__name__ = fn.__name__
@@ -154,13 +151,12 @@ class ChatRoomsMode(ModeWithAd, ActiveObject):
             key = str(roomId)
             if self.__tileCounts.get(key) == (count, capacity):
                 return
-            self.__tileCounts[key] = (count, capacity)
+            self.__tileCounts[key] = (
+             count, capacity)
             window = self.getGeckoWindow().getWindow()
             if capacity:
-                # the page's global updateRoomOccupancy takes exactly two arguments, so the
-                # maximum is pushed through the helper first and the count repaints after it
-                window.callFunction('(function(x, z) { if (window.t5deSetTileCapacity) '
-                                    't5deSetTileCapacity(x, z); })', (roomId, capacity))
+                window.callFunction('(function(x, z) { if (window.t5deSetTileCapacity) t5deSetTileCapacity(x, z); })', (
+                 roomId, capacity))
             window.callFunction('(function(x, y) updateRoomOccupancy(x, y))', (roomId, count))
             logger.info('t5de: tile occupancy %r -> %r (capacity=%r)', roomId, count, capacity)
         except Exception:
@@ -172,13 +168,13 @@ class ChatRoomsMode(ModeWithAd, ActiveObject):
         for roomId in subs:
             live = get_live_room_hangout(roomId)
             if live:
-                # live rooms have no chat: their counters live on the hangout state mount
                 listener = LiveRoomOccupancyListener(roomId, live.get('stateMount'), self.__updateLiveRoomCount)
                 q = live['queue']
             else:
                 listener = RoomOccupancyListener(roomId, self.__updateParticipantCount)
                 q = room_occupancy_queue_name(roomId)
-            self.__listeners[roomId] = (listener, q)
+            self.__listeners[roomId] = (
+             listener, q)
             subscriptions.append({'listener': listener, 'queue': q})
 
         unsubscriptions = []
@@ -192,20 +188,20 @@ class ChatRoomsMode(ModeWithAd, ActiveObject):
             self.__tileCounts.pop(str(roomId), None)
 
         self.__serviceProvider.mqManager.subUnsub(subscriptions, unsubscriptions)
+        return
 
     def setIsActiveMode(self, active):
         super(ChatRoomsMode, self).setIsActiveMode(active)
         if active:
             self.getGeckoWindow().getWindow().callFunction('(function() modeActivate())', ())
             self.__serviceProvider.eventBus.fire(self, 'onActivateChatMode')
-            # Leaving and reopening the tab must not resurrect the rosters cached earlier in
-            # the session: mark them stale so the next room card walks the room again.
             try:
                 from imvu.gateway.ChatGateway import mark_room_occupants_stale
                 stale = mark_room_occupants_stale()
                 logger.info('t5de: %d cached room roster(s) marked stale on tab activation', stale)
             except Exception:
                 logger.exception('t5de: could not mark room rosters stale')
+
         else:
             self.__subUnsubToIMQOccupancy([], set(self.__listeners.keys()))
 
@@ -220,18 +216,15 @@ class ChatRoomsMode(ModeWithAd, ActiveObject):
     @t5de_safe_handler(default=None)
     def handle_t5deRoomOccupants(self, context, instanceId=None):
         """Roster for one live room: answer from the cache, refresh in the background."""
-        from imvu.gateway.ChatGateway import (get_fresh_room_occupants,
-                                              get_room_occupants_cached,
-                                              refresh_room_occupants_async,
-                                              )
+        from imvu.gateway.ChatGateway import get_fresh_room_occupants, get_room_occupants_cached, refresh_room_occupants_async
         if not instanceId:
             return []
-        fresh = get_fresh_room_occupants(instanceId)
-        if fresh is not None:
-            return fresh
-        refresh_room_occupants_async(instanceId)
-        # A stale roster beats a blank one; None means "never walked, ask again after the refresh"
-        return get_room_occupants_cached(instanceId)
+        else:
+            fresh = get_fresh_room_occupants(instanceId)
+            if fresh is not None:
+                return fresh
+            refresh_room_occupants_async(instanceId)
+            return get_room_occupants_cached(instanceId)
 
     @imvuCallHandlers.register
     @t5de_safe_handler(default=0)
@@ -260,7 +253,8 @@ class ChatRoomsMode(ModeWithAd, ActiveObject):
         from imvu.gateway.ChatGateway import toggle_favorite
         if not instanceId:
             return None
-        return toggle_favorite(instanceId)
+        else:
+            return toggle_favorite(instanceId)
 
     @imvuCallHandlers.register
     @t5de_safe_handler(default={})
@@ -270,45 +264,44 @@ class ChatRoomsMode(ModeWithAd, ActiveObject):
             filters = {}
         cached = get_room_list_cached(listName, roomType, filters)
         if cached is None:
-            # never block the UI thread: kick off a fetch and tell the UI we are loading
             try:
                 import thread
                 logger.info('t5de: live rooms fetch for %r/%r filters=%r', listName, roomType, filters)
                 thread.start_new_thread(fetch_room_list, (listName, roomType, filters))
             except Exception:
                 logger.exception('t5de: could not start room_list fetch')
-            return None
+
+            return
         rooms = cached
         out = []
         for entry in rooms:
             d = entry.get('data') or {}
-            # normal rooms already come from IMVU's legacy list; only add the live ones
             if not d.get('supports_audience'):
                 continue
             cid = d.get('customers_id')
             rid = d.get('customers_room_id')
-            inst = d.get('room_instance_id') or ('%s-%s' % (cid, rid))
-            out.append({'id': inst,
-                        'instanceId': inst,
-                        'room_instance_id': inst,
-                        'name': d.get('name') or '',
-                        'image_url': d.get('image_url'),
-                        'customers_id': cid,
-                        'customers_room_id': rid,
-                        'customers_name': d.get('customers_name') or '',
-                        'owner': d.get('customers_name') or '',
-                        'num_participants': d.get('num_participants') or 0,
-                        'max_users': d.get('capacity') or d.get('max_users') or 10,
-                        'description': d.get('description') or '',
-                        'language': d.get('language') or 'en',
-                        'rating': d.get('rating') or 0,
-                        'is_ap': d.get('is_ap') or 0,
-                        'is_vip': d.get('is_vip') or 0,
-                        'is_age_verified_only': d.get('is_age_verified') or 0,
-                        'is_visited': is_visited(inst),
-                        'is_favorite': 1 if is_favorite(inst) else 0,
-                        'supports_audience': d.get('supports_audience'),
-                        'live': True})
+            inst = d.get('room_instance_id') or '%s-%s' % (cid, rid)
+            out.append({'id': inst, 'instanceId': inst, 
+               'room_instance_id': inst, 
+               'name': d.get('name') or '', 
+               'image_url': d.get('image_url'), 
+               'customers_id': cid, 
+               'customers_room_id': rid, 
+               'customers_name': d.get('customers_name') or '', 
+               'owner': d.get('customers_name') or '', 
+               'num_participants': d.get('num_participants') or 0, 
+               'max_users': d.get('capacity') or d.get('max_users') or 10, 
+               'description': d.get('description') or '', 
+               'language': d.get('language') or 'en', 
+               'rating': d.get('rating') or 0, 
+               'is_ap': d.get('is_ap') or 0, 
+               'is_vip': d.get('is_vip') or 0, 
+               'is_age_verified_only': d.get('is_age_verified') or 0, 
+               'is_visited': is_visited(inst), 
+               'is_favorite': 1 if is_favorite(inst) else 0, 
+               'supports_audience': d.get('supports_audience'), 
+               'live': True})
+
         logger.info('t5de: returning %d live rooms for list %r/%r', len(out), listName, roomType)
         return out
 
@@ -431,26 +424,28 @@ def t5de_live_occupancy(state):
     """
     if not hasattr(state, 'get'):
         return (None, None)
+    else:
 
-    def value(key):
-        try:
-            raw = state.get(key)
-            return int(raw) if raw not in (None, '') else None
-        except (TypeError, ValueError):
-            return None
+        def value(key):
+            try:
+                raw = state.get(key)
+                if raw not in (None, ''):
+                    return int(raw)
+                return
+            except (TypeError, ValueError):
+                return
 
-    scene = value('scene.occupancy')
-    audience = value('audience.occupancy')
-    sceneCap = value('scene.capacity')
-    audienceCap = value('audience.capacity')
-    # The room's fill level is the audience side: capacity bounds the viewers while the
-    # stage is counted separately (7 on stage + 6 viewers = a room showing 6/10). Summing
-    # them produced '13/10' for exactly that room.
-    if audience is not None:
-        return (audience, audienceCap if audienceCap is not None else sceneCap)
-    if scene is not None:
-        return (scene, sceneCap)
-    return (None, None)
+            return
+
+        scene = value('scene.occupancy')
+        audience = value('audience.occupancy')
+        sceneCap = value('scene.capacity')
+        audienceCap = value('audience.capacity')
+        if audience is not None:
+            return (audience, audienceCap if audienceCap is not None else sceneCap)
+        if scene is not None:
+            return (scene, sceneCap)
+        return (None, None)
 
 
 class LiveRoomOccupancyListener(MQListener):
@@ -478,19 +473,17 @@ class LiveRoomOccupancyListener(MQListener):
                 return
             if not hasattr(state, 'get'):
                 return
-            # stage + audience, and the capacity that goes with them
             count, capacity = t5de_live_occupancy(state)
             if count is None:
                 return
             if not self.__logged:
                 self.__logged = True
-                logger.info('t5de: live occupancy mount %r scene=%r/%r audience=%r/%r -> shown %r/%r',
-                            mount, state.get('scene.occupancy'), state.get('scene.capacity'),
-                            state.get('audience.occupancy'), state.get('audience.capacity'),
-                            count, capacity)
+                logger.info('t5de: live occupancy mount %r scene=%r/%r audience=%r/%r -> shown %r/%r', mount, state.get('scene.occupancy'), state.get('scene.capacity'), state.get('audience.occupancy'), state.get('audience.capacity'), count, capacity)
             self.__callback(self.__roomId, count, capacity)
         except Exception:
             logger.exception('t5de: live occupancy parse failed for %r', self.__roomId)
+
+        return
 
     def onCreateMount(self, message, state):
         self.__handleMount(message, state)

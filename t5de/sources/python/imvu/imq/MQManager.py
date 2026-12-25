@@ -1,8 +1,8 @@
 # uncompyle6 version 3.5.0
 # Python bytecode 2.7 (62211)
 # Decompiled from: Python 2.7.18 (v2.7.18:8d21aa21f2, Apr 20 2020, 13:25:05) [MSC v.1500 64 bit (AMD64)]
-# Embedded file name: imvu\imq\MQManager.pyo
-# Compiled at: 2026-04-09 03:06:21
+# Embedded file name: D:\a\t5de\t5de\library\imvu\imq\MQManager.py
+# Compiled at: 2026-12-07 21:13:05
 from google.protobuf import message
 import logging, weakref, imvu
 try:
@@ -69,11 +69,13 @@ class MQManager(object):
             return self.__connection.connected()
         else:
             return False
+            return
 
     def reconnect(self):
         if self.__connection is not None:
             return self.__connection.reconnect()
         else:
+            return
             return
 
     def state(self):
@@ -81,11 +83,13 @@ class MQManager(object):
             return self.__connection.state()
         else:
             return
+            return
 
     def nextReconnect(self):
         if self.__connection is not None:
             return self.__connection.nextReconnect()
         else:
+            return
             return
 
     def isDisabled(self):
@@ -98,6 +102,7 @@ class MQManager(object):
             return self.__userAccount.getImvuConfigBool('client.%s' % feature)
         else:
             return True
+            return
 
     def sendMessage(self, payload, queue, mount):
         if not queue:
@@ -106,6 +111,7 @@ class MQManager(object):
                 liveQueue, liveMount = get_live_queue()
             except Exception:
                 liveQueue, liveMount = (None, None)
+
             if liveQueue and liveMount:
                 queue = liveQueue
                 mount = liveMount
@@ -115,27 +121,20 @@ class MQManager(object):
                 return CompletedFuture(False)
         try:
             from imvu.gateway.ChatGateway import post_set_seat, instance_for_queue
-            import sys as _sys
-            import imvu.gateway.ChatGateway  # noqa: F401 - make sure the module is loaded
-            # `from imvu.gateway import ChatGateway` gives the *class* of that name (the
-            # package re-exports it), which has none of the module-level helpers used below.
+            import sys as _sys, imvu.gateway.ChatGateway
             _cg = _sys.modules.get('imvu.gateway.ChatGateway')
             if _cg is None:
                 raise ImportError('imvu.gateway.ChatGateway module not found')
             instance = instance_for_queue(queue)
             if instance:
-                # only live-room channels translate seat assignments into REST writes
                 import json as _json
                 _d = _json.loads(payload)
                 _text = (_d or {}).get('message') or ''
                 if _text.startswith('*msg SeatAssignment'):
                     _parts = _text.split()
                     if len(_parts) >= 6:
-                        post_set_seat(_parts[-2], _parts[-1], instance)
+                        post_set_seat(_parts[(-2)], _parts[(-1)], instance)
                 elif _text.lower().startswith('/invite'):
-                    # "/invite <cid>" invites someone into this live room (Desktop protocol:
-                    # POST audience_experience {action:{type:'sendInvite'}}). Swallowed so it
-                    # never appears as chat, and it must not reach the server as text.
                     parts = _text.split()
                     if len(parts) < 2 or not parts[1].isdigit():
                         logger.info('t5de: /invite needs a numeric user id (e.g. /invite 123456)')
@@ -144,110 +143,84 @@ class MQManager(object):
                     _cg.invite_to_live_room(parts[1], instance)
                     return CompletedFuture(True)
                 else:
-                    # Whispers: our "/w <cid|name> <text>", "/whisper ...", "/r <text>", and
-                    # the classic chat tool's own whisper UI (which sends {'to': <cid>,
-                    # 'message': ...}). A live room has no chat server, so both are rewritten
-                    # into the addressed envelope on this room's channel; only the addressee's
-                    # client renders it.
-                    #
-                    # "/wm <target> <text>" is different on purpose: it goes out over IMVU's
-                    # conversations API as a real IM, so Desktop and mobile users receive it.
                     if str(_text).strip().startswith('*uid'):
-                        # the chat tool announces a whisper target with this line; the room
-                        # channel has no private mode and answers not_allowed_to_perform_operation
                         logger.info('t5de: swallowed whisper announcement in %r', instance)
                         return CompletedFuture(True)
                     if str(_text).strip().lower() in ('/roster', '/participantprobe'):
-                        # diagnostic: which branch does getParticipants take for this room?
                         info = _cg.describe_participants(instance)
                         logger.info('t5de: /roster -> %r', info)
                         return CompletedFuture(True)
                     if str(_text).strip().lower() in ('/cache', '/cacheprobe'):
-                        # diagnostic: prune the asset caches now and report the result
                         stats = _cg.maintain_cache_once()
                         logger.info('t5de: /cache -> %r', stats)
                         return CompletedFuture(True)
                     if str(_text).strip().lower() in ('/imrpc', '/rpcprobe'):
-                        # diagnostic: which messaging methods does the XMLRPC service expose?
                         _cg.probe_message_rpc()
                         return CompletedFuture(True)
                     if str(_text).strip().lower() in ('/chatprobe', '/roomprobe'):
-                        # diagnostic: does this live room expose a chat/IMQ queue?
                         _cg.probe_live_room_chat(instance)
                         return CompletedFuture(True)
                     if str(_text).strip().lower() in ('/wprobe', '/imdebug'):
-                        # diagnostic: dump the shape of this account's conversations/messages
                         _cg.probe_conversations()
                         return CompletedFuture(True)
                     desktop = _cg.desktop_whisper_command(instance, _text)
                     if desktop is not None:
                         target, body = desktop
                         if not target:
-                            logger.info('t5de: /wm target not found in %r: %r', instance,
-                                        str(_text)[:80])
+                            logger.info('t5de: /wm target not found in %r: %r', instance, str(_text)[:80])
                             return CompletedFuture(False)
                         _cg.send_desktop_whisper(target, body)
                         return CompletedFuture(True)
                     action, extra = _cg.prepare_outgoing(instance, _d, _text)
                     if action == 'drop':
-                        logger.info('t5de: whisper cannot be addressed in %r: %r', instance,
-                                    str(_text)[:80])
+                        logger.info('t5de: whisper cannot be addressed in %r: %r', instance, str(_text)[:80])
                         return CompletedFuture(False)
                     if action == 'untouched' and _cg.is_audience_room(instance):
-                        # Desktop/mobile read the live-room conversation from the *audience*
-                        # mount, not from the scene mount this client publishes on. Mirror the
-                        # public line there so those users see our chat too; receive-side
-                        # duplicate suppression drops the copy for patched classic clients.
                         plainText = _text if isinstance(_text, basestring) else ''
                         if plainText.strip() and not plainText.lstrip().startswith('*'):
-                            _cg.mirror_chat_to_audience(
-                                instance, plainText,
-                                send=lambda payload, q, m: self.__connection.sendMessage(payload, q, m),
-                                dumps=_json.dumps)
+                            _cg.mirror_chat_to_audience(instance, plainText, send=lambda payload, q, m: self.__connection.sendMessage(payload, q, m), dumps=_json.dumps)
                     if action == 'whisper':
-                        # A normal room whispers on its chat queue; a live room has none, but
-                        # its audience experience does (/exp/<id>/subexperiences with
-                        # audience_message_mount). That is the channel Desktop listens on, so
-                        # an addressed message there arrives as a whisper for Desktop/mobile.
                         target, body = extra
                         audienceQueue, audienceMount = _cg.get_audience_channel(instance)
                         if audienceQueue and not _cg.audience_joined(instance):
-                            # IMQ refuses publishes from non-members of the audience experience
-                            logger.info('t5de: joining the audience channel of %r before whispering',
-                                        instance)
+                            logger.info('t5de: joining the audience channel of %r before whispering', instance)
                             _cg.join_audience(instance)
                         if not audienceQueue or not audienceMount:
-                            logger.info('t5de: no audience channel for %r yet, whispering as IM',
-                                        instance)
+                            logger.info('t5de: no audience channel for %r yet, whispering as IM', instance)
                             _cg.send_desktop_whisper(target, body)
                             return CompletedFuture(True)
                         _d['to'] = int(target)
                         _d['message'] = body
                         bodyJson = _json.dumps(_d)
-                        logger.info('t5de: whisper -> %r on %r/%r: %r', target, audienceQueue,
-                                    audienceMount, str(body)[:80])
+                        logger.info('t5de: whisper -> %r on %r/%r: %r', target, audienceQueue, audienceMount, str(body)[:80])
                         opId = self.__connection.sendMessage(bodyJson, audienceQueue, audienceMount)
                         future = self.__successFutures[opId] = Future()
                         return future
+
         except Exception:
             logger.exception('t5de: seat/invite intercept failed')
+
         if not self.__connection.connected():
             return CompletedFuture(None, IMQError('IMQ is not connected'))
         else:
             opId = self.__connection.sendMessage(payload, queue, mount)
             future = self.__successFutures[opId] = Future()
             return future
+            return
 
     def sendStateChange(self, payload, queue, mount):
         if not queue:
             logger.info('t5de: sendStateChange suppressed - no queue')
             return CompletedFuture(False)
-        if not self.__connection.connected():
-            return CompletedFuture(None, IMQError('IMQ is not connected'))
         else:
-            opId = self.__connection.sendStateChange(payload, queue, mount)
-            future = self.__successFutures[opId] = Future()
-            return future
+            if not self.__connection.connected():
+                return CompletedFuture(None, IMQError('IMQ is not connected'))
+            else:
+                opId = self.__connection.sendStateChange(payload, queue, mount)
+                future = self.__successFutures[opId] = Future()
+                return future
+
+            return
 
     def subscribe(self, queue, listener, properties=None):
         if self.__register(queue, listener, properties):
@@ -296,7 +269,12 @@ class MQManager(object):
         try:
             return self.__subscriptions[queue].future
         except (KeyError, TypeError):
-            logger.info('t5de: waitForSubscription(%r) has no subscription - returning completed future', queue)
+            # a live room has no chat queue: this is asked on every live send, so keep it quiet
+            if not getattr(self, '_t5de_noSubLogged', None):
+                self._t5de_noSubLogged = set()
+            if queue not in self._t5de_noSubLogged:
+                self._t5de_noSubLogged.add(queue)
+                logger.info('t5de: no chat subscription for %r (live room) - completed future', queue)
             return CompletedFuture(False)
 
     def getMyUserQueueName(self):
@@ -313,6 +291,7 @@ class MQManager(object):
             return self.__connection.connectFuture()
         else:
             return CompletedFuture(None)
+            return
 
     def __inboundTrafficTimedOut(self):
         return self.__lastReadableTime + MQManager.CONN_TIMEOUT < self.__serviceProvider.timeProvider()
@@ -358,6 +337,7 @@ class MQManager(object):
         if subscription:
             return subscription.listeners
         else:
+            return
             return
 
     def __subscribe(self, queues):

@@ -1,4 +1,8 @@
-# -*- coding: utf-8 -*-
+# uncompyle6 version 3.5.0
+# Python bytecode 2.7 (62211)
+# Decompiled from: Python 2.7.18 (v2.7.18:8d21aa21f2, Apr 20 2020, 13:25:05) [MSC v.1500 64 bit (AMD64)]
+# Embedded file name: D:\a\t5de\t5de\library\imvu\imq\servereventtransport.py
+# Compiled at: 2026-12-07 21:13:05
 """T5DE: instrument the server-event transport so live-room invitations are visible.
 
 Original behaviour (decompiled, 554.8): every message on the user queue's web mount is
@@ -10,14 +14,11 @@ This version logs every event and hands invite-shaped ones to ChatGateway.note_s
 which can turn them into a notification center entry. Everything else is unchanged.
 """
 import logging
-
 from imvu.task import TaskOwner, task, Return
 from imvu.imq.MQManager import MQListener
 from imvu.imq.imqconnection import IMQError
 import imvu.event, json
-
 logger = logging.getLogger('imvu.' + __name__)
-
 
 def _t5de_note_event(token, payload):
     """Hand one event to the live-room code; never let a bug here break the transport.
@@ -27,8 +28,7 @@ def _t5de_note_event(token, payload):
     sys.modules instead.
     """
     try:
-        import sys
-        import imvu.gateway.ChatGateway  # noqa: F401  (ensures the module is loaded)
+        import sys, imvu.gateway.ChatGateway
         module = sys.modules.get('imvu.gateway.ChatGateway')
         if module is None:
             import importlib
@@ -36,6 +36,8 @@ def _t5de_note_event(token, payload):
         module.note_server_event(token, payload)
     except Exception:
         logger.exception('t5de: server event hook failed for %r', token)
+
+    return
 
 
 class ServerEventTransport(TaskOwner, MQListener):
@@ -85,10 +87,7 @@ class ServerEventTransport(TaskOwner, MQListener):
                 if not imvu.event.isValidEventInfo(messagePayload):
                     logger.warning('Got invalid ServerEvent %r', message.message)
                 else:
-                    # T5DE: make every server event visible, then let the live-room code
-                    # decide whether it is an invitation worth surfacing.
-                    logger.info('t5de: server event %r payload=%r', splitMessage[0],
-                                str(messagePayload)[:800])
+                    logger.info('t5de: server event %r payload=%r', splitMessage[0], str(messagePayload)[:800])
                     _t5de_note_event(splitMessage[0], messagePayload)
                     self.__serviceProvider.eventBus.fire(self, messageToken, messagePayload)
             else:
