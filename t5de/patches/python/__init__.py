@@ -7,3 +7,4 @@ from TelemetryPatch import TelemetryPatch
 from WindowsPatch import WindowsPatch
 from EnablePhotoModePatch import EnablePhotoModePatch
 from PowWarningPatch import PowWarningPatch
+from FrameRatePrefPatch import FrameRatePrefPatch

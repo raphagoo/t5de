@@ -6,7 +6,7 @@ import dotenv
 import argparse
 
 from .version import __version__
-from .patchers import InterfacePatcher, PythonPatcher, ChecksumPatcher
+from .patchers import BinaryPatcher, InterfacePatcher, PythonPatcher, ChecksumPatcher
 from .diff import InterfaceDiff, PythonDiff
 from . import Client
 
@@ -45,7 +45,7 @@ def main():
             patcher.download()
             patcher.install()
             patcher.copy()
-            patcher.patch(patchers=[InterfacePatcher, PythonPatcher, ChecksumPatcher], dry_run=args.dry_run)
+            patcher.patch(patchers=[InterfacePatcher, PythonPatcher, ChecksumPatcher, BinaryPatcher], dry_run=args.dry_run)
 
     return 0
 

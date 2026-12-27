@@ -742,6 +742,167 @@ def _cache_policy_module():
 
 ASSET_CACHE_BYTES = 2147483648L
 
+
+FRAME_RATE_PREF = 'frameRateLimit'
+FRAME_RATE_CHOICES = (30, 60, 120, 240)
+ZERO_FRAME_LITERAL_RVA = 0x2B3D4
+
+# SceneWindow.dll per-frame camera easing (CameraController::step). The factors are
+# baked into the code as absolute operands, and the camera runs once per step, so its
+# wall-clock speed follows the frame rate unless the factors are rescaled.
+SCENE_CAMERA_FAST_EASE = 0.4
+SCENE_CAMERA_SLOW_EASE = 0.1
+SCENE_CAMERA_FAST_SITES = (0x57434, 0x574C8, 0x5755C, 0x575EA)  # heading, pitch, zoom, position
+SCENE_CAMERA_SLOW_SITE = 0x56F23                                # focus lerp
+SCENE_CHASE_FRAMES = 59
+SCENE_CHASE_SITES = (0x55184, 0x5520A, 0x56872)                 # chase start x2, step counter
+
+
+def _frame_rate_from_pref():
+    """The chosen frame rate (30/60/120/240); 60 when the pref is missing or invalid."""
+    serviceProvider = _LIVE.get('serviceProvider')
+    if serviceProvider is None:
+        return 60
+    prefService = getattr(serviceProvider, 'prefService', None)
+    if prefService is None:
+        return 60
+    try:
+        raw = prefService.getPref(FRAME_RATE_PREF)
+    except Exception:
+        return 60
+    try:
+        fps = int(raw)
+    except Exception:
+        return 60
+    if fps not in FRAME_RATE_CHOICES:
+        return 60
+    return fps
+
+
+def apply_frame_rate():
+    """Write the preferred frame rate into zero.dll's loaded image.
+
+    The 60 fps values are also patched into the file by FrameRatePatch, but the
+    Settings > Advanced selector (`frameRateLimit`) has to change them at runtime.
+    Three values have to move together: millisecondsPerFrame (the frame budget and the
+    per-frame animation step), secondsPerFrame (the effect step) and the 33.0f literal
+    FrameIntervalMaker divides elapsed time by to count animation steps. The exported
+    globals sit in zero.dll's read-only .rdata, so each page is made writable for the
+    write and restored afterwards.
+    """
+    try:
+        import ctypes
+        import struct as _struct
+    except Exception:
+        logger.exception('t5de: ctypes unavailable')
+        return
+    fps = _frame_rate_from_pref()
+    ms = max(1, int(1000 // fps))
+    seconds = ms / 1000.0
+    try:
+        kernel32 = ctypes.windll.kernel32
+        kernel32.GetModuleHandleW.restype = ctypes.c_void_p
+        kernel32.GetModuleHandleW.argtypes = [ctypes.c_wchar_p]
+        kernel32.GetProcAddress.restype = ctypes.c_void_p
+        kernel32.GetProcAddress.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        kernel32.VirtualProtect.restype = ctypes.c_int
+        kernel32.VirtualProtect.argtypes = [ctypes.c_void_p, ctypes.c_size_t,
+                                            ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)]
+        module = kernel32.GetModuleHandleW(u'zero.dll')
+        if not module:
+            logger.info('t5de: zero.dll is not loaded - frame rate %r not applied', fps)
+            return
+        millisecondsAddress = kernel32.GetProcAddress(module, '?millisecondsPerFrame@@3IB')
+        secondsAddress = kernel32.GetProcAddress(module, '?secondsPerFrame@@3MB')
+        if not millisecondsAddress or not secondsAddress:
+            logger.info('t5de: zero.dll frame symbols missing - frame rate %r not applied', fps)
+            return
+        literalAddress = module + ZERO_FRAME_LITERAL_RVA
+        PAGE_READWRITE = 0x04
+        for address, payload in ((millisecondsAddress, _struct.pack('<I', ms)),
+                                 (secondsAddress, _struct.pack('<f', seconds)),
+                                 (literalAddress, _struct.pack('<f', float(ms)))):
+            oldProtect = ctypes.c_uint32(0)
+            if not kernel32.VirtualProtect(address, len(payload), PAGE_READWRITE, ctypes.byref(oldProtect)):
+                logger.info('t5de: could not make zero.dll writable at %r (left at %r fps)', address, fps)
+                return
+            try:
+                ctypes.memmove(address, payload, len(payload))
+            finally:
+                kernel32.VirtualProtect(address, len(payload), oldProtect.value, ctypes.byref(oldProtect))
+        # SceneWindow.dll eases the camera once per frame with fixed factors (0.4 for
+        # heading/pitch/zoom/position, 0.1 for the focus lerp) and runs the chase for a
+        # fixed 59 frames. At another frame rate that changes how fast the camera moves,
+        # so rescale the factors to keep the 30 fps wall-clock speed:
+        #     f(rate) = 1 - (1 - f30) ** (30 / rate)
+        # The factors are loaded through absolute addresses inside the code, so those
+        # operands are redirected once to a small buffer whose floats are rewritten here.
+        scene = kernel32.GetModuleHandleW(u'SceneWindow.dll')
+        if not scene:
+            logger.info('t5de: SceneWindow.dll is not loaded - camera speed not scaled')
+            return
+        ratio = 30.0 / float(fps)
+        fast = 1.0 - (1.0 - SCENE_CAMERA_FAST_EASE) ** ratio
+        slow = 1.0 - (1.0 - SCENE_CAMERA_SLOW_EASE) ** ratio
+        buffer = _LIVE.get('frameRateFactorBuffer')
+        if buffer is None:
+            buffer = ctypes.create_string_buffer(8)
+            _LIVE['frameRateFactorBuffer'] = buffer
+        bufferAddress = ctypes.addressof(buffer)
+        ctypes.memmove(bufferAddress, _struct.pack('<f', fast), 4)
+        ctypes.memmove(bufferAddress + 4, _struct.pack('<f', slow), 4)
+        PAGE_EXECUTE_READWRITE = 0x40
+        if not _LIVE.get('frameRateCameraRedirected'):
+            redirected = True
+            for site in SCENE_CAMERA_FAST_SITES + (SCENE_CAMERA_SLOW_SITE,):
+                oldProtect = ctypes.c_uint32(0)
+                if not kernel32.VirtualProtect(scene + site, 4, PAGE_EXECUTE_READWRITE, ctypes.byref(oldProtect)):
+                    logger.info('t5de: could not patch a camera easing operand at %r', scene + site)
+                    redirected = False
+                    continue
+                try:
+                    target = bufferAddress + 4 if site == SCENE_CAMERA_SLOW_SITE else bufferAddress
+                    ctypes.memmove(scene + site, _struct.pack('<I', target), 4)
+                finally:
+                    kernel32.VirtualProtect(scene + site, 4, oldProtect.value, ctypes.byref(oldProtect))
+            _LIVE['frameRateCameraRedirected'] = redirected
+        chase = int(round(SCENE_CHASE_FRAMES * float(fps) / 30.0))
+        for site in SCENE_CHASE_SITES:
+            oldProtect = ctypes.c_uint32(0)
+            if not kernel32.VirtualProtect(scene + site, 4, PAGE_EXECUTE_READWRITE, ctypes.byref(oldProtect)):
+                logger.info('t5de: could not patch the camera chase counter at %r', scene + site)
+                continue
+            try:
+                ctypes.memmove(scene + site, _struct.pack('<I', chase), 4)
+            finally:
+                kernel32.VirtualProtect(scene + site, 4, oldProtect.value, ctypes.byref(oldProtect))
+        logger.info('t5de: frame rate set to %r fps (%r ms/frame); camera easing %.4f/%.4f per frame, chase %r frames',
+                    fps, ms, fast, slow, chase)
+    except Exception:
+        logger.exception('t5de: could not apply the frame rate')
+    return
+
+def watch_frame_rate_pref():
+    """Re-apply the frame rate as soon as Settings > Advanced changes frameRateLimit."""
+    serviceProvider = _LIVE.get('serviceProvider')
+    if serviceProvider is None:
+        return
+    if _LIVE.get('frameRateWatcher'):
+        return
+    prefService = getattr(serviceProvider, 'prefService', None)
+    eventBus = getattr(serviceProvider, 'eventBus', None)
+    if prefService is None or eventBus is None:
+        return
+
+    def _changed(event):
+        apply_frame_rate()
+
+    eventBus.register(prefService, 'PrefChanged-' + FRAME_RATE_PREF, _changed)
+    _LIVE['frameRateWatcher'] = _changed
+    logger.info('t5de: watching the %s preference', FRAME_RATE_PREF)
+    return
+
+
 def tune_asset_cache(limitBytes=None):
     """Raise the client's extracted-texture cache budget; returns the new size or None.
 
@@ -3310,6 +3471,16 @@ class ChatGateway(object):
                         tune_asset_cache()
                     except Exception:
                         logger.exception('t5de: could not tune the asset cache')
+
+                    try:
+                        apply_frame_rate()
+                    except Exception:
+                        logger.exception('t5de: could not apply the frame rate')
+
+                    try:
+                        watch_frame_rate_pref()
+                    except Exception:
+                        logger.exception('t5de: could not watch the frame rate preference')
 
                 try:
                     start_cache_maintenance()

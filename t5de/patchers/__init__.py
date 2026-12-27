@@ -1,3 +1,4 @@
+from .BinaryPatcher import BinaryPatcher
 from .ChecksumPatcher import ChecksumPatcher
 from .InterfacePatcher import InterfacePatcher
 from .PythonPatcher import PythonPatcher

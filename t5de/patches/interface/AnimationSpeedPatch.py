@@ -18,6 +18,12 @@ class AnimationSpeedPatch(InterfacePatch):
 
         self.register('ENABLE_ANIMATION_SPEED_SLIDER', 'settings/SettingsController.js',
                       r"if \(imvu\.call\('getCustomerId'\) < 42000000\)\{")
+        self.register('ADD_FRAME_RATE_SELECT', 'settings/SettingsController.js',
+                      r"settings\.section_advanced\.push\(\{name:'frameIntervalMultiplier'")
 
     def patch(self, context):
-        context.write('if (true) {', indent=1)
+        if context.pattern == 'ENABLE_ANIMATION_SPEED_SLIDER':
+            context.write('if (true) {', indent=1)
+        else:
+            context.write(context.line)
+            context.write("settings.section_advanced.push({name:'frameRateLimit'});", indent=2)
