@@ -311,6 +311,48 @@ def test_texture_fallback():
                 sys.modules[name] = value
 
 
+def test_live_rooms_for_everyone():
+    """Entering a room must look for its live channel on every PC.
+
+    Discovery used to run only when a file on the developer's disk existed, so live rooms
+    connected for nobody else.
+    """
+    tree = ast.parse(open(SOURCE).read())
+    method = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == 'getOrMakeChat'][0]
+    method.decorator_list = []
+    asked, sent = [], []
+
+    class Chat(object):
+        def getOrMakeChat(self, args):
+            sent.append(args)
+            return 'result'
+
+    ns = {'__version__': '1.2', 'logger': Log(), 'basestring': basestring,
+          '_t5de_resolve_chat_id': lambda gateway, instance: asked.append(instance)}
+    holder = ast.parse('class ChatGateway(object):\n    pass')
+    holder.body[0].body = [method]
+    exec(compile(holder, SOURCE, 'exec'), ns)
+    gateway = ns['ChatGateway']()
+    gateway._ChatGateway__chatProxy = type('Proxy', (), {'chat': Chat()})()
+    assert gateway.getOrMakeChat(5, 'publicroom-7-1', 0, publicRoom=True, private=False) == 'result'
+    assert asked == ['7-1'], asked
+    assert sent[0]['version'] == '1.2' and sent[0]['activity'] == 'publicroom-7-1', sent
+    gateway.getOrMakeChat(5, 'publicroom-7-1', 99)
+    gateway.getOrMakeChat(5, 'ChatNow')
+    assert asked == ['7-1'], 'only public rooms without a chat need the lookup'
+
+
+def test_nothing_personal():
+    """Shipped sources must not depend on the developer's PC or account."""
+    personal = re.compile(r"[A-Za-z]:(\\\\|/)+Users|room_list-\d{5,}|user-\d{6,}/")
+    for part in ('python', 'interface', 'runtime'):
+        for folder, _, names in os.walk(os.path.join(ROOT, 't5de', 'sources', part)):
+            for name in names:
+                if name.endswith(('.py', '.js', '.html')):
+                    for number, line in enumerate(open(os.path.join(folder, name)), 1):
+                        assert not personal.search(line), '%s:%d %s' % (name, number, line.strip()[:120])
+
+
 def test_title_bar():
     """A real window: the readout follows title changes and disappears when switched off."""
     import ctypes
@@ -373,7 +415,8 @@ def test_no_message_text_in_logs():
 
 def main():
     tests = [test_memory_text, test_room_full, test_no_message_text_in_logs,
-             test_room_pictures, test_texture_fallback]
+             test_room_pictures, test_texture_fallback,
+             test_live_rooms_for_everyone, test_nothing_personal]
     if sys.platform == 'win32':
         tests.append(test_title_bar)
     for test in tests:

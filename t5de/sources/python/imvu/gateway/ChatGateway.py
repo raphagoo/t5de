@@ -12,24 +12,6 @@ import imvu.gateway
 from . import XmlrpcGateway
 from imvu.util import assertInRelease
 from imvu.http import retryOnPow
-OVERRIDE_PATH = 'C:\\Users\\rapha\\AppData\\Local\\IMVUClient\\_t5de_work\\version_override.txt'
-
-def _t5de_version_override():
-    """Return the spoofed client version, or None when no override is active."""
-    try:
-        f = open(OVERRIDE_PATH)
-        try:
-            value = f.read().strip()
-        finally:
-            f.close()
-
-        if value:
-            return value
-    except Exception:
-        pass
-
-    return
-
 
 _CHAT_ID_CACHE = {}
 _AUDIENCE_ROOMS = set()
@@ -593,15 +575,6 @@ def _t5de_leave(url, instanceId=None):
         return False
 
 
-def probe_room_lists():
-    """One-shot: find out whether REST can enumerate live rooms."""
-    try:
-        import thread
-        thread.start_new_thread(_probe_room_lists, ())
-    except Exception:
-        logger.exception('t5de: could not start list probe')
-
-
 def _t5de_auth_headers(auth, extra=''):
     """Classic signing is md5(userId + key + body); try variants for query-signed services."""
     import hashlib, urllib2 as _u2
@@ -979,6 +952,7 @@ def _frame_rate_from_pref():
 # counts of 30 fps frames, but SceneWindow.dll compares them with the running step count,
 # so they expire 2/4/8x too early at 60/120/240 fps. GazeState (which also triggers the
 # 'blink' action from its step countdown) and the cross-fades count steps as well.
+# BubbleManager::step runs once per frame, so chat bubbles float faster as well.
 # RVAs and stock bytes are for the SceneWindow.dll shipped with 554.10; nothing is
 # touched when the bytes differ.
 ANIM_CONTROLS_RVA = 0x13D1C        # tail of the helper that fills every EffectControls
@@ -987,6 +961,9 @@ ANIM_GAZE_STEP_RVA = 0x5A510
 # startingDelay, rampUp, rampDown, loopSectionStart, loopSectionEnd, duration
 ANIM_CONTROL_FIELDS = (0x08, 0x14, 0x18, 0x1C, 0x20, 0x28)
 ANIM_GAZE_PAD = 0x3A               # unused padding byte in GazeState, holds the sub-step
+ANIM_BUBBLE_CALL_RVA = 0x838DD     # SceneViewer::step -> BubbleManager::step
+ANIM_BUBBLE_STEP_RVA = 0x1CF60
+ANIM_BUBBLE_PAD = 0x4C5            # unused padding byte in BubbleManager
 ANIM_FADE_STEPS = 10
 ANIM_FADE_LIMIT_SITES = ((0x37401, '\x83\xfa'), (0x37436, '\x83\x78\x48'), (0x37461, '\x83\x7b\x14'))
 ANIM_FADE_FLOAT_SITES = ((0x37551, '\xd8\x0d'), (0x3757E, '\xf3\x0f\x5c\x05'), (0x3758E, '\xf3\x0f\x58\x05'))
@@ -1010,7 +987,7 @@ def _animation_parameters(fps, ms):
 
 
 def _animation_hook_code(block, scene):
-    """Machine code for the two hooks: (controls stub, gaze stub), at block+64 / block+512."""
+    """Machine code for the hooks: (controls, gaze, bubbles), at block+64 / +512 / +768."""
     import struct as _struct
 
     def u32(value):
@@ -1044,7 +1021,17 @@ def _animation_hook_code(block, scene):
     end = block + 512 + len(gaze) + 5
     gaze += '\xe8' + u32(scene + ANIM_GAZE_STEP_RVA - end)     # call GazeState::step (ret 4)
     gaze += '\x83\xc4\x10\xc2\x04\x00'                        # add esp, 16; ret 4
-    return controls, gaze
+    # ecx = BubbleManager*; SceneViewer::step keeps its FrameInterval at [esp+0x48] here.
+    # At most one bubble step per call (as stock), at the 30 fps pace of elapsed steps.
+    pad = u32(ANIM_BUBBLE_PAD)
+    bubbles = '\x8b\x15' + mask + '\x85\xd2\x74\x26'         # mov edx, [mask]; test edx, edx; jz run
+    bubbles += '\x0f\xb6\x81' + pad + '\x21\xd0'             # movzx eax, byte [ecx+pad]; and eax, edx
+    bubbles += '\x03\x44\x24\x48\x21\xc2\x88\x91' + pad      # add eax, [esp+0x48]; and edx, eax; mov [ecx+pad], dl
+    bubbles += '\x51\x8b\x0d' + shift + '\xd3\xe8\x59'        # push ecx; mov ecx, [shift]; shr eax, cl; pop ecx
+    bubbles += '\x85\xc0\x75\x03\xc2\x08\x00'               # test eax, eax; jnz run; ret 8
+    end = block + 768 + len(bubbles) + 5
+    bubbles += '\xe9' + u32(scene + ANIM_BUBBLE_STEP_RVA - end)  # run: jmp BubbleManager::step
+    return controls, gaze, bubbles
 
 
 def _animation_patch_sites(block, scene, fps):
@@ -1059,7 +1046,9 @@ def _animation_patch_sites(block, scene, fps):
      (ANIM_CONTROLS_RVA, '\x5f\x5e\x8b\xc3\x5b',
       '\xe9' + u32(block + 64 - (scene + ANIM_CONTROLS_RVA + 5))),
      (ANIM_GAZE_CALL_RVA, '\xe8' + u32(ANIM_GAZE_STEP_RVA - (ANIM_GAZE_CALL_RVA + 5)),
-      '\xe8' + u32(block + 512 - (scene + ANIM_GAZE_CALL_RVA + 5)))]
+      '\xe8' + u32(block + 512 - (scene + ANIM_GAZE_CALL_RVA + 5))),
+     (ANIM_BUBBLE_CALL_RVA, '\xe8' + u32(ANIM_BUBBLE_STEP_RVA - (ANIM_BUBBLE_CALL_RVA + 5)),
+      '\xe8' + u32(block + 768 - (scene + ANIM_BUBBLE_CALL_RVA + 5)))]
     for rva, opcode in ANIM_FADE_FLOAT_SITES:
         sites.append((rva, opcode + u32(scene + ANIM_FADE_FLOAT_RVA), opcode + u32(block + 16)))
     rva, opcode = ANIM_FADE_DOUBLE_SITE
@@ -1085,9 +1074,10 @@ def _apply_animation_timing(kernel32, scene, fps, ms):
             logger.info('t5de: no memory for the animation timing hooks')
             return False
         _LIVE['animationTimingBlock'] = block
-        controls, gaze = _animation_hook_code(block, scene)
+        controls, gaze, bubbles = _animation_hook_code(block, scene)
         ctypes.memmove(block + 64, controls, len(controls))
         ctypes.memmove(block + 512, gaze, len(gaze))
+        ctypes.memmove(block + 768, bubbles, len(bubbles))
     sites = _animation_patch_sites(block, scene, fps)
     for index, (rva, stock, patched) in enumerate(sites):
         expected = installed[index] if installed else stock
@@ -1111,7 +1101,7 @@ def _apply_animation_timing(kernel32, scene, fps, ms):
         for address, size, protect in reversed(opened):
             kernel32.VirtualProtect(address, size, protect, ctypes.byref(ctypes.c_uint32(0)))
         kernel32.FlushInstructionCache(kernel32.GetCurrentProcess(), None, 0)
-    logger.info('t5de: animation timing scaled for %r fps (delays/loops/fades/gaze/blink at 30 fps speed)', fps)
+    logger.info('t5de: animation timing scaled for %r fps (delays/loops/fades/gaze/blink/bubbles at 30 fps speed)', fps)
     return True
 
 
@@ -1473,22 +1463,6 @@ def start_cache_maintenance(intervalHours=6, firstDelaySeconds=90):
             logger.info('t5de: cache maintenance started (every %d h, first in %d s)', intervalHours, firstDelaySeconds)
     except Exception:
         logger.exception('t5de: could not start cache maintenance')
-
-
-def log_account_flags():
-    """Log the flags that decide whether this account may whisper.
-
-    Both clients gate whispering behind VIP: the classic one with
-    `hasVIPPass() || whisperers[cid]`, Desktop with `is_vip && vip_tier in (0, 2, 3, 4)`
-    (or a recent purchase, or the target having whispered first).
-    """
-    try:
-        data = (fetch_user_doc(my_cid(), blocking=True) or {}).get('raw') or {}
-        keys = ('is_vip', 'vip_tier', 'hasVIPPass', 'is_staff', 'display_name', 'legacy_cid',
-                'is_age_verified', 'is_teen')
-        logger.info('t5de: account flags %r', dict((k in data and k, data.get(k)) for k in keys))
-    except Exception:
-        logger.exception('t5de: could not log the account flags')
 
 
 def buddy_cids():
@@ -2589,51 +2563,6 @@ def fetch_live_rooms():
         return rooms
 
 
-def _probe_room_lists():
-    try:
-        import json as _json, urllib2 as _u2
-        network = _LIVE.get('network')
-        auth = _LIVE.get('auth')
-        if not network or not auth:
-            logger.info('t5de: list probe skipped (no rest context)')
-            return
-        url = 'https://api.imvu.com/room_list/room_list-333478248-explore/rooms?hashtags=&keywords=live&rating=all&room_type=live&scene_occupancy_max=10&scene_occupancy_min=0&total_occupancy_max=250&total_occupancy_min=0'
-        query = url.split('?', 1)[1]
-        path = url.split('api.imvu.com', 1)[1].split('?', 1)[0]
-        variants = [
-         ('body-only (classic)', ''),
-         (
-          'query', query),
-         (
-          'path+query', path + '?' + query),
-         (
-          'path only', path)]
-        for label, extra in variants:
-            try:
-                headers = _t5de_auth_headers(auth, extra)
-                req = _u2.Request(url)
-                data, _info, status = network._downloadUrl(req, headers)
-                doc = _json.loads(data)
-                denorm = doc.get('denormalized') or {}
-                root = denorm.get(doc.get('id')) or {}
-                rdata = root.get('data') or {}
-                items = rdata.get('items')
-                count = len(items) if isinstance(items, list) else None
-                logger.info('t5de: SIGN[%s] -> %r count=%r keys=%r', label, status, count, sorted(rdata.keys()))
-                if isinstance(items, list) and items:
-                    logger.info('t5de: SIGN[%s] items=%r', label, str(items[:3])[:400])
-            except Exception as e:
-                code = getattr(e, 'code', None)
-                logger.info('t5de: SIGN[%s] failed code=%r %r', label, code, str(e)[:120])
-
-    except Exception:
-        logger.exception('t5de: list probe failed')
-    except Exception:
-        logger.exception('t5de: list probe failed')
-
-    return
-
-
 def invite_to_live_room(recipientCid, instanceId=None):
     """Invite someone into a live room.
 
@@ -2668,47 +2597,10 @@ def invite_to_live_room(recipientCid, instanceId=None):
         return False
 
 
-def probe_activity_feed():
-    """One-shot diagnostic: where would live-room invites arrive?
-
-    The classic client only polls missedchat.php (chat invites) and friend requests, so a
-    live-room invitation - which IMVU Desktop renders from an activity item
-    (activity_type 'experience_invite_v2' / 'live_room_invite_active' with an
-    activity_reference_node pointing at the room) - is never fetched. `user/<cid>/invites`
-    answers 200 with `{items, total_count}`, so that is the feed to watch; the others are
-    kept in the log for completeness.
-    """
-    try:
-        auth = _LIVE.get('auth')
-        network = _LIVE.get('network')
-        if not auth or not network:
-            logger.info('t5de: activity probe skipped (no rest context)')
-            return
-        cid = str(auth[0])
-        candidates = (
-         'https://api.imvu.com/user/user-%s/invites' % cid,
-         'https://api.imvu.com/user/user-%s/activities' % cid,
-         'https://api.imvu.com/user/user-%s/notifications' % cid,
-         'https://api.imvu.com/activity/activity-%s' % cid)
-        for url in candidates:
-            try:
-                req, headers = network._generateRestRequest(url, auth, None)
-                data, _info, status = network._downloadUrl(req, headers)
-                logged = _t5de_log_invite_payload(url, status, data)
-                logger.info('t5de: probe %s -> %r (%d bytes)%s', url, status, len(data or ''), '' if logged else ' (no payload)')
-            except Exception as exc:
-                logger.info('t5de: probe %s failed: %r', url, getattr(exc, 'code', exc))
-
-    except Exception:
-        logger.exception('t5de: activity probe failed')
-
-    return
-
-
 def _t5de_log_invite_payload(url, status, data, label='probe'):
     """Log the invite collection payload: body, item ids and each item's data.
 
-    Called for the one-shot probe and for every change detected by watch_invites(), so the
+    Called for every change detected by watch_invites(), so the
     shape of a live-room invite ends up in IMVULog.log without another code round trip.
     """
     try:
@@ -3967,35 +3859,29 @@ class ChatGateway(object):
                 logger.exception('t5de: could not start login prefetch')
             else:
                 try:
-                    import thread
-                    thread.start_new_thread(probe_activity_feed, ())
+                    watch_invites()
                 except Exception:
-                    logger.exception('t5de: could not start activity probe')
-                else:
-                    try:
-                        watch_invites()
-                    except Exception:
-                        logger.exception('t5de: could not start invite watcher')
+                    logger.exception('t5de: could not start invite watcher')
 
-                    try:
-                        tune_asset_cache()
-                    except Exception:
-                        logger.exception('t5de: could not tune the asset cache')
+                try:
+                    tune_asset_cache()
+                except Exception:
+                    logger.exception('t5de: could not tune the asset cache')
 
-                    try:
-                        apply_frame_rate()
-                    except Exception:
-                        logger.exception('t5de: could not apply the frame rate')
+                try:
+                    apply_frame_rate()
+                except Exception:
+                    logger.exception('t5de: could not apply the frame rate')
 
-                    try:
-                        watch_frame_rate_pref()
-                    except Exception:
-                        logger.exception('t5de: could not watch the frame rate preference')
+                try:
+                    watch_frame_rate_pref()
+                except Exception:
+                    logger.exception('t5de: could not watch the frame rate preference')
 
-                    try:
-                        start_memory_display()
-                    except Exception:
-                        logger.exception('t5de: could not start the memory display')
+                try:
+                    start_memory_display()
+                except Exception:
+                    logger.exception('t5de: could not start the memory display')
 
                 try:
                     start_cache_maintenance()
@@ -4007,12 +3893,6 @@ class ChatGateway(object):
                     thread.start_new_thread(log_patch_health, ())
                 except Exception:
                     logger.exception('t5de: could not start the patch health check')
-
-            try:
-                import thread
-                thread.start_new_thread(log_account_flags, ())
-            except Exception:
-                logger.exception('t5de: could not log the account flags')
 
         return
 
@@ -4033,9 +3913,8 @@ class ChatGateway(object):
     @retryOnPow
     @threadtask
     def getOrMakeChat(self, userId, activity=None, chatId=None, publicRoom=None, private=None, chatNowParams=None):
-        override = _t5de_version_override()
-        args = dict(userId=userId, version=override or __version__)
-        if override and isinstance(activity, basestring) and activity.startswith('publicroom-') and not chatId:
+        args = dict(userId=userId, version=__version__)
+        if isinstance(activity, basestring) and activity.startswith('publicroom-') and not chatId:
             resolvedId = _t5de_resolve_chat_id(self, activity[len('publicroom-'):])
             if resolvedId:
                 chatId = resolvedId

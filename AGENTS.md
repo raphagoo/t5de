@@ -204,3 +204,9 @@ The 1.4.6 release is the **single** release that carries all of this.
   the exception now carries it as `t5de_body`.
 - Memory readout = `GlobalMemoryStatusEx` virtual total/available (address space, not RAM).
 - `scripts/test_client_features.py` runs from `check_build.py`, on Windows with a real window.
+- Chat bubbles: `SceneViewer::step -> BubbleManager::step` (RVA 0x838DD) is hooked by the same
+  code as the other animation timing, so they move at their 30 fps pace.
+- Live-room discovery (`_t5de_resolve_chat_id`) runs for every room entered. Up to 1.4.6 it only
+  ran when `_t5de_work\\version_override.txt` existed, i.e. only on the developer's PC, so live
+  rooms never connected for users. `test_nothing_personal` fails the build when shipped sources
+  contain a user path or a fixed customer id.
