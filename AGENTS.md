@@ -46,7 +46,7 @@ change it in `t5de/sources/` **and** copy it to the matching `_t5de_kit/patches`
 - `scripts/` — `check_build.py` (fails a build: no LAA, missing modules/markers, UI mismatch,
   no cache helper), `install.nsi` (NSIS, installs to `%LOCALAPPDATA%\IMVUClient`),
   `decompile.py`, `version.py`, `devicefingerprint.pyd` (T5DE's replacement).
-- `VERSION` = IMVU version (`554.10`); `t5de/version.py` = T5DE version (`1.4.6`).
+- `VERSION` = IMVU version (`554.10`); `t5de/version.py` = T5DE version (`1.4.7`).
 
 ## Build
 
@@ -176,3 +176,19 @@ The 1.4.6 release is the **single** release that carries all of this.
   them (all match). After a *future* IMVU update, run `python -m t5de --version <new> --diff`
   or decompile changed modules to re-check line-patch patterns.
 - `_t5de_work/src_55410` etc. are decompile outputs, not sources to edit.
+
+## Animation timing, privacy, room full, memory (1.4.6 rebuild / 1.4.7)
+
+- `ChatGateway._apply_animation_timing()` hooks the loaded `SceneWindow.dll` (RVAs and stock
+  bytes for 554.10; it logs `unexpected SceneWindow.dll bytes` and does nothing on another
+  build). Log line when active: `animation timing scaled for N fps`.
+- `LogPrivacyPatch` puts `t5dePrivacyFilter` in front of `xmlRpcFilter` in `imvu/log.py`, so
+  every log line passes it. New log calls must not print message text: use `_t5de_hidden()`.
+- `UsageDataPatch` gates `FactReporter.recordFact` on the `sendUsageData` pref (off). The
+  session heartbeat is still sent, reduced to its `event_type`.
+- Dialogs from any thread: `request_dialog(info, answered)`; it travels the same route as the
+  live-room invite popup (notification center page -> `t5deTakeLiveInvite`).
+- `keep_error_bodies()`: the stock network handler consumes the body of an HTTP 400;
+  the exception now carries it as `t5de_body`.
+- Memory readout = `GlobalMemoryStatusEx` virtual total/available (address space, not RAM).
+- `scripts/test_client_features.py` runs from `check_build.py`, on Windows with a real window.

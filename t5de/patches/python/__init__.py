@@ -8,3 +8,5 @@ from WindowsPatch import WindowsPatch
 from EnablePhotoModePatch import EnablePhotoModePatch
 from PowWarningPatch import PowWarningPatch
 from FrameRatePrefPatch import FrameRatePrefPatch
+from LogPrivacyPatch import LogPrivacyPatch
+from UsageDataPatch import UsageDataPatch

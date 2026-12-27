@@ -7,6 +7,14 @@ from imvu.task import task, TaskOwner, Sleep, RunUntilComplete
 import logging, time as _time
 logger = logging.getLogger('imvu.' + __name__)
 
+def _t5de_hidden(text):
+    """What a log line may say about a private message: its length, never its text."""
+    try:
+        return '<%d chars hidden>' % len(text)
+    except Exception:
+        return '<hidden>'
+
+
 def _t5de_instance_of(sessionWindow):
     """The room instance this session window belongs to (two windows -> two rooms)."""
     try:
@@ -277,11 +285,11 @@ def _t5de_handle_chat(message, sessionWindow=None, instanceId=None):
                 payload = getattr(message, 'payload', None)
             if not payload:
                 return
-            logger.info('t5de: CHATRAW user=%r %r', getattr(message, 'user_id', None), str(payload)[:240])
+            logger.info('t5de: CHATRAW user=%r %s', getattr(message, 'user_id', None), _t5de_hidden(payload))
             try:
                 data = _json.loads(payload)
             except Exception:
-                logger.info('t5de: chat payload not JSON: %r', str(payload)[:160])
+                logger.info('t5de: chat payload not JSON: %s', _t5de_hidden(payload))
                 return
             else:
                 if not hasattr(data, 'get'):
@@ -321,11 +329,11 @@ def _t5de_handle_chat(message, sessionWindow=None, instanceId=None):
 
                         if not _t5de_has_avatar(sessionWindow, senderInt):
                             if _t5de_show_message_without_avatar(sessionWindow, senderInt, body, toCid):
-                                logger.info('t5de: WHISPER from %r (no avatar yet, shown directly): %r', senderInt, body[:100])
+                                logger.info('t5de: WHISPER from %r (no avatar yet, shown directly): %s', senderInt, _t5de_hidden(body))
                             return
                         msg = im.common.ImMessage(message=body, timestamp=_time.time(), fromId=senderInt, toId=toCid, isMacroExpansionMsg=False)
                         dispatcher.notifyNewMessage(msg)
-                        logger.info('t5de: WHISPER from %r (room %r): %r', senderInt, instanceId, body[:100])
+                        logger.info('t5de: WHISPER from %r (room %r): %s', senderInt, instanceId, _t5de_hidden(body))
                         return
                     if isinstance(text, basestring) and text.lstrip().startswith('*'):
                         logger.info('t5de: dropping protocol command from %r: %r', sender, text[:120])
@@ -359,17 +367,17 @@ def _t5de_handle_chat(message, sessionWindow=None, instanceId=None):
 
                         if not _t5de_has_avatar(sessionWindow, senderInt):
                             if _t5de_show_message_without_avatar(sessionWindow, senderInt, str(text), me):
-                                logger.info('t5de: WHISPER from %r (no avatar yet, shown directly): %r', senderInt, str(text)[:100])
+                                logger.info('t5de: WHISPER from %r (no avatar yet, shown directly): %s', senderInt, _t5de_hidden(text))
                             return
                         msg = im.common.ImMessage(message=text, timestamp=_time.time(), fromId=senderInt, toId=me, isMacroExpansionMsg=False)
                         dispatcher.notifyNewMessage(msg)
-                        logger.info('t5de: WHISPER from %r (room %r): %r', senderInt, instanceId, str(text)[:100])
+                        logger.info('t5de: WHISPER from %r (room %r): %s', senderInt, instanceId, _t5de_hidden(text))
                         return
 
                 try:
                     sender = int(sender)
                 except Exception:
-                    logger.info('t5de: chat without a usable sender, dropping: %r', text[:120])
+                    logger.info('t5de: chat without a usable sender, dropping: %s', _t5de_hidden(text))
                     return
 
             dispatcher = get_live_dispatcher(instanceId)
@@ -384,11 +392,11 @@ def _t5de_handle_chat(message, sessionWindow=None, instanceId=None):
                 return
         if not _t5de_has_avatar(sessionWindow, sender):
             _t5de_show_message_without_avatar(sessionWindow, sender, text, 0)
-            logger.info('t5de: CHAT from %r (room %r, no avatar yet - shown directly): %r',
-                        sender, instanceId, text[:100])
+            logger.info('t5de: CHAT from %r (room %r, no avatar yet - shown directly): %s',
+                        sender, instanceId, _t5de_hidden(text))
             return
         dispatcher.notifyNewMessage(msg)
-        logger.info('t5de: CHAT from %r (room %r): %r', sender, instanceId, text[:100])
+        logger.info('t5de: CHAT from %r (room %r): %s', sender, instanceId, _t5de_hidden(text))
     except Exception:
         logger.exception('t5de: chat dispatch failed')
 
@@ -611,7 +619,7 @@ class StateBroadcaster(TaskOwner):
                         try:
                             mount = getattr(message, 'mount', None)
                             payload = getattr(message, 'payload', None)
-                            logger.info('t5de: IMQ mount=%r payload=%r', mount, str(payload)[:220])
+                            logger.info('t5de: IMQ mount=%r payload=%s', mount, _t5de_hidden(payload))
                             _t5de_handle_chat(message, sessionWindow, instance)
                         except Exception:
                             logger.exception('t5de: hook imq failed')

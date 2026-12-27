@@ -38,6 +38,14 @@ _LIVE = {'auth': None, 'network': None, 'rooms': {}, 'scene': {}, 'currentRoom':
    'fetching': None, 'roomDocs': {}, 'occupants': {}, 'liveRooms': None, 
    'store': None}
 
+def _t5de_hidden(text):
+    """What a log line may say about a private message: its length, never its text."""
+    try:
+        return '<%d chars hidden>' % len(text)
+    except Exception:
+        return '<hidden>'
+
+
 def live_state(instanceId=None):
     """Per-room live state. No instance means 'the room entered last'."""
     instance = instanceId if instanceId is not None else _LIVE.get('currentRoom')
@@ -306,7 +314,101 @@ def set_live_rest_context(auth, network, serviceProvider=None):
     _LIVE['network'] = network
     if serviceProvider is not None:
         _LIVE['serviceProvider'] = serviceProvider
+    try:
+        keep_error_bodies()
+    except Exception:
+        logger.exception('t5de: could not keep http error bodies')
     return
+
+
+def keep_error_bodies():
+    """Attach the JSON body of an HTTP 400 to the exception as `t5de_body`.
+
+    imvu.network's IMVUPOWRequirementHandler reads the body to log it, so by the time a
+    caller sees the HTTPError its stream is empty and refusals such as
+    SCENE-EXPERIENCE-006 (room full) or -017 (seat taken) cannot be told apart.
+    """
+    import StringIO, urllib2, imvu.network
+    handler = imvu.network.IMVUPOWRequirementHandler
+    original = handler.http_error_default.im_func
+    if getattr(original, 't5de_wrapped', False):
+        return
+
+    def http_error_default(self, req, fp, code, msg, hdrs):
+        if code != 400:
+            return original(self, req, fp, code, msg, hdrs)
+        body = fp.read()
+        try:
+            return original(self, req, StringIO.StringIO(body), code, msg, hdrs)
+        except urllib2.HTTPError as e:
+            e.t5de_body = body
+            raise
+
+    http_error_default.t5de_wrapped = True
+    handler.http_error_default = http_error_default
+
+
+ROOM_FULL_ERROR = 'SCENE-EXPERIENCE-006'
+ROOM_FULL_EVENT_GAP = 5.0     # seconds between joins triggered by scene updates
+ROOM_FULL_POLL = 15.0         # seconds between joins while waiting for a seat
+ROOM_FULL_GIVE_UP = 1800.0    # stop waiting after 30 minutes
+
+
+def _room_full(state):
+    """The stage has no free seat: ask once whether to wait for one."""
+    import time as _time
+    instance = state.get('instance')
+    state['fullSince'] = _time.time()
+    logger.info('t5de: %r is full (choice so far: %r)', instance, state.get('waitForSeat'))
+    if state.get('fullAsked'):
+        return
+    state['fullAsked'] = True
+    request_dialog({'title': u'Room full',
+       'text': u'Every seat in this room is taken, so you are not in the scene yet.<br><br>Join automatically when a seat opens?',
+       'buttons': [{'name': u'Not now', 'value': 'NO', 'grey': 1, 'tabindex': 2}, {'name': u'Wait for a seat', 'value': 'WAIT', 'tabindex': 1}]},
+                   lambda choice: _room_full_answer(state, choice))
+
+
+def _room_full_answer(state, choice):
+    if not _is_open(state) or state.get('joined'):
+        return
+    state['waitForSeat'] = choice == 'WAIT'
+    logger.info('t5de: room full - wait for a seat in %r: %r', state.get('instance'), state['waitForSeat'])
+    if state['waitForSeat']:
+        import thread
+        thread.start_new_thread(_wait_for_seat, (state,))
+
+
+def _is_open(state):
+    """False once the room was left (its state is dropped, or replaced on re-entry)."""
+    key = str(state.get('instance')) if state.get('instance') is not None else ''
+    return (_LIVE.get('rooms') or {}).get(key) is state
+
+
+def _wait_for_seat(state):
+    import time as _time
+    instance = state.get('instance')
+    deadline = _time.time() + ROOM_FULL_GIVE_UP
+    try:
+        while _time.time() < deadline:
+            _time.sleep(ROOM_FULL_POLL)
+            if not _is_open(state) or state.get('joined') or not state.get('waitForSeat'):
+                return
+            _do_join(instance)
+        state['waitForSeat'] = False
+        logger.info('t5de: gave up waiting for a seat in %r', instance)
+    except Exception:
+        logger.exception('t5de: waiting for a seat in %r failed', instance)
+
+
+def _may_retry_join(state):
+    """After 'room full', scene updates may retry the join, but not after a 'Not now'."""
+    import time as _time
+    if not state.get('fullSince'):
+        return True
+    if state.get('waitForSeat') is False:
+        return False
+    return _time.time() - state['fullSince'] >= ROOM_FULL_EVENT_GAP
 
 
 def post_join(instanceId=None):
@@ -321,6 +423,8 @@ def post_join(instanceId=None):
         return
     if state.get('joining'):
         logger.info('t5de: join already in flight for %r', instance)
+        return
+    if not _may_retry_join(state):
         return
     try:
         import thread
@@ -354,6 +458,9 @@ def _do_join(instanceId=None):
                 _t5de_leave(url, instance)
                 return
             state['joined'] = True
+            if state.get('waitForSeat'):
+                logger.info('t5de: a seat opened in %r - joined', instance)
+                play_invite_sound(_LIVE.get('serviceProvider'))
             try:
                 mark_visited(instance)
             except Exception:
@@ -374,7 +481,12 @@ def _do_join(instanceId=None):
         finally:
             state['joining'] = False
 
-    except Exception:
+    except Exception as e:
+        code, reason = _t5de_http_error_info(e)
+        if code == 400 and ROOM_FULL_ERROR in (reason or ''):
+            if state.get('leaveGeneration', 0) == generation:
+                _room_full(state)
+            return
         logger.exception('t5de: join failed for %r', instance)
 
 
@@ -578,7 +690,7 @@ def mirror_chat_to_audience(instanceId, text, send=None, dumps=None):
                 import json as _json
                 body = _json.dumps(payload)
             send(body, queue, mount)
-            logger.info('t5de: mirrored chat to the audience channel of %r: %r', instanceId, str(text)[:60])
+            logger.info('t5de: mirrored chat to the audience channel of %r: %s', instanceId, _t5de_hidden(text))
             return True
 
     except Exception:
@@ -1023,6 +1135,121 @@ def apply_frame_rate():
         logger.exception('t5de: could not apply the frame rate')
     return
 
+MEMORY_PREF = 'showMemoryUsage'
+MEMORY_INTERVAL = 3.0
+MEMORY_WARN = 0.85            # share of the address space
+MEMORY_REARM = 0.75
+MEMORY_SUFFIX = re.compile(u'  \\|  Memory [0-9.]+ / [0-9.]+ GB$')
+
+
+def address_space():
+    """(used, total) bytes of this process's address space: what a 32-bit client runs out of."""
+    import ctypes
+
+    class MEMORYSTATUSEX(ctypes.Structure):
+        _fields_ = [('dwLength', ctypes.c_uint32), ('dwMemoryLoad', ctypes.c_uint32)] + [(name, ctypes.c_uint64) for name in (
+         'ullTotalPhys', 'ullAvailPhys', 'ullTotalPageFile', 'ullAvailPageFile',
+         'ullTotalVirtual', 'ullAvailVirtual', 'ullAvailExtendedVirtual')]
+
+    status = MEMORYSTATUSEX()
+    status.dwLength = ctypes.sizeof(status)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        return (0, 0)
+    return (status.ullTotalVirtual - status.ullAvailVirtual, status.ullTotalVirtual)
+
+
+def memory_title(title, used, total, show):
+    """The window title with (or without) the memory readout."""
+    base = MEMORY_SUFFIX.sub(u'', title)
+    if not show or not total:
+        return base
+    return u'%s  |  Memory %.1f / %.1f GB' % (base, used / 1073741824.0, total / 1073741824.0)
+
+
+def memory_warning_due(used, total, warned):
+    """(warn now, new warned flag): once per climb above the limit."""
+    share = float(used) / total if total else 0.0
+    if not warned and share >= MEMORY_WARN:
+        return (True, True)
+    return (False, warned and share >= MEMORY_REARM)
+
+
+def _main_window_title(user32, cached):
+    """(hwnd, title) of the client's main window, or (None, u'')."""
+    import ctypes
+
+    def text(hwnd):
+        # reads the stored caption without sending a message to the window's thread
+        buf = ctypes.create_unicode_buffer(512)
+        user32.InternalGetWindowText(ctypes.c_void_p(hwnd), buf, 512)
+        return buf.value
+
+    def is_main(title):
+        return MEMORY_SUFFIX.sub(u'', title).endswith(u' - IMVU')
+
+    if cached and user32.IsWindow(ctypes.c_void_p(cached)):
+        title = text(cached)
+        if is_main(title):
+            return (cached, title)
+    found = []
+    pid = ctypes.windll.kernel32.GetCurrentProcessId()
+
+    def visit(hwnd, _):
+        owner = ctypes.c_uint32(0)
+        user32.GetWindowThreadProcessId(ctypes.c_void_p(hwnd), ctypes.byref(owner))
+        if owner.value == pid and user32.IsWindowVisible(ctypes.c_void_p(hwnd)):
+            title = text(hwnd)
+            if is_main(title):
+                found.append((hwnd, title))
+                return 0
+        return 1
+
+    proc = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(visit)
+    user32.EnumWindows(proc, None)
+    return found[0] if found else (None, u'')
+
+
+def _memory_loop():
+    import ctypes, time as _time
+    user32 = ctypes.windll.user32
+    hwnd = None
+    warned = False
+    failures = 0
+    while failures < 5:
+        _time.sleep(MEMORY_INTERVAL)
+        try:
+            used, total = address_space()
+            try:
+                show = bool(_LIVE['serviceProvider'].prefService.getPref(MEMORY_PREF))
+            except Exception:
+                show = True
+            hwnd, title = _main_window_title(user32, hwnd)
+            if hwnd:
+                wanted = memory_title(title, used, total, show)
+                if wanted != title:
+                    # WM_SETTEXT, SMTO_ABORTIFHUNG: never wait long for a busy main thread
+                    user32.SendMessageTimeoutW(ctypes.c_void_p(hwnd), 0x000C, None, ctypes.c_wchar_p(wanted), 2, 500, None)
+            warn, warned = memory_warning_due(used, total, warned)
+            if warn:
+                logger.warning('t5de: memory is nearly full: %d of %d MB', used >> 20, total >> 20)
+                request_dialog({'title': u'Memory almost full',
+                   'text': u'IMVU is using %.1f of the %.1f GB it can use, and may crash when it runs out.<br><br>Close a room, or restart IMVU.' % (used / 1073741824.0, total / 1073741824.0),
+                   'buttons': [{'name': u'OK', 'value': 'OK', 'tabindex': 1}]})
+            failures = 0
+        except Exception:
+            failures += 1
+            logger.exception('t5de: memory display failed')
+
+
+def start_memory_display():
+    """Show address-space use in the title bar and warn before it runs out."""
+    if _LIVE.get('memoryDisplay'):
+        return
+    _LIVE['memoryDisplay'] = True
+    import thread
+    thread.start_new_thread(_memory_loop, ())
+
+
 def watch_frame_rate_pref():
     """Re-apply the frame rate as soon as Settings > Advanced changes frameRateLimit."""
     serviceProvider = _LIVE.get('serviceProvider')
@@ -1269,7 +1496,7 @@ def parse_whisper(text):
     try:
         data = _json.loads(text[len(WHISPER_PREFIX):])
     except Exception:
-        logger.info('t5de: malformed whisper envelope: %r', text[:160])
+        logger.info('t5de: malformed whisper envelope: %s', _t5de_hidden(text))
         return
 
     if not hasattr(data, 'get'):
@@ -1547,7 +1774,7 @@ def read_desktop_messages(fromCid=None, limit=5):
             for mitem in mitems:
                 mnode = mdenorm.get(mitem) or {}
                 md = mnode.get('data') or {}
-                logger.info('t5de: message %r keys=%r data=%r', str(mitem).rsplit('/', 1)[(-1)], sorted(md.keys()), str(md)[:300])
+                logger.info('t5de: message %r keys=%r data=%r', str(mitem).rsplit('/', 1)[(-1)], sorted(md.keys()), _t5de_hidden(str(md)))
                 parsed.append(md)
 
             return parsed
@@ -1584,7 +1811,7 @@ def _t5de_handle_incoming_im(payload):
         fromCid = None
         if hasattr(payload, 'get'):
             fromCid = payload.get('from') or payload.get('from_id')
-        logger.info('t5de: incoming IM signal from %r (%r)', fromCid, str(payload)[:200])
+        logger.info('t5de: incoming IM signal from %r (%s)', fromCid, _t5de_hidden(payload))
         if not fromCid:
             return
         messages = read_desktop_messages(fromCid, limit=3)
@@ -1617,7 +1844,7 @@ def _t5de_show_incoming_whisper(fromCid, body):
         msg = im.common.ImMessage(message=u'(whisper) %s' % body, timestamp=_time.time(), fromId=int(fromCid), toId=0, isMacroExpansionMsg=False)
         dispatcher.notifyNewMessage(msg)
         note_whisper(instance, int(fromCid))
-        logger.info('t5de: IM from %r shown as whisper: %r', fromCid, str(body)[:100])
+        logger.info('t5de: IM from %r shown as whisper: %s', fromCid, _t5de_hidden(body))
         return True
     except Exception:
         logger.exception('t5de: could not display the incoming IM')
@@ -2842,8 +3069,63 @@ def _t5de_request_invite_popup(serviceProvider, inviterName, inviterPic, roomNam
     return
 
 
+def request_dialog(info, answered=None):
+    """Show an alert dialog from any thread; `answered(value)` runs on the main thread.
+
+    Same route as the invite popup: the notification center page hears the event and calls
+    back into `pop_pending_live_invite()` from a gecko callback.
+    """
+    _LIVE.setdefault('pendingDialogs', []).append((info, answered))
+    sp = _LIVE.get('serviceProvider')
+    eventBus = getattr(sp, 'eventBus', None)
+    if eventBus is None:
+        logger.info('t5de: no event bus - dialog %r not shown', info.get('title'))
+        return False
+    eventBus.fire(sp, 't5de.liveInvitePending')
+    return True
+
+
+def show_pending_dialogs():
+    """Main thread only. One at a time: a modal dialog keeps pumping events."""
+    if _LIVE.get('dialogOpen'):
+        return False
+    shown = False
+    _LIVE['dialogOpen'] = True
+    try:
+        while _LIVE.get('pendingDialogs'):
+            info, answered = _LIVE['pendingDialogs'].pop(0)
+            value = None
+            try:
+                from imvu.dialog import AlertDialog
+                sp = _LIVE.get('serviceProvider')
+                window = None
+                for attr in ('applicationWindow', 'mainWindow', 'containerWindow'):
+                    window = getattr(sp, attr, None)
+                    if window is not None:
+                        break
+                result = sp.dialogManager.showModal(window, AlertDialog(info['title'], info['text'], info['buttons']))
+                value = result.get('result') if isinstance(result, dict) else result
+                shown = True
+                logger.info('t5de: dialog %r closed with %r', info['title'], value)
+            except Exception:
+                logger.exception('t5de: could not show the dialog %r', info.get('title'))
+            if answered is not None:
+                try:
+                    answered(value)
+                except Exception:
+                    logger.exception('t5de: dialog answer failed')
+    finally:
+        _LIVE['dialogOpen'] = False
+    return shown
+
+
 def pop_pending_live_invite():
     """Show the pending invitation; called from a gecko callback (main thread)."""
+    shown = show_pending_dialogs()
+    return _pop_pending_live_invite() or shown
+
+
+def _pop_pending_live_invite():
     pending = _LIVE.pop('pendingLiveInvite', None)
     if not pending:
         return False
@@ -3207,6 +3489,9 @@ def _t5de_http_error_info(exc):
     code = getattr(exc, 'code', None)
     if code is None:
         return (None, None)
+    kept = getattr(exc, 't5de_body', None)
+    if kept is not None:
+        return (code, kept)
     body = ''
     try:
         fp = getattr(exc, 'fp', None)
@@ -3622,6 +3907,11 @@ class ChatGateway(object):
                         watch_frame_rate_pref()
                     except Exception:
                         logger.exception('t5de: could not watch the frame rate preference')
+
+                    try:
+                        start_memory_display()
+                    except Exception:
+                        logger.exception('t5de: could not start the memory display')
 
                 try:
                     start_cache_maintenance()

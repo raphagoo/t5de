@@ -15,6 +15,14 @@ from imvu.task import CompletedFuture, Future, task, Return
 from imvu.weaklist import WeakList
 logger = logging.getLogger('imvu.' + __name__)
 
+def _t5de_hidden(text):
+    """What a log line may say about a private message: its length, never its text."""
+    try:
+        return '<%d chars hidden>' % len(text)
+    except Exception:
+        return '<hidden>'
+
+
 class QueueSubscription(object):
 
     def __init__(self, callback):
@@ -167,13 +175,13 @@ class MQManager(object):
                     if desktop is not None:
                         target, body = desktop
                         if not target:
-                            logger.info('t5de: /wm target not found in %r: %r', instance, str(_text)[:80])
+                            logger.info('t5de: /wm target not found in %r: %s', instance, _t5de_hidden(_text))
                             return CompletedFuture(False)
                         _cg.send_desktop_whisper(target, body)
                         return CompletedFuture(True)
                     action, extra = _cg.prepare_outgoing(instance, _d, _text)
                     if action == 'drop':
-                        logger.info('t5de: whisper cannot be addressed in %r: %r', instance, str(_text)[:80])
+                        logger.info('t5de: whisper cannot be addressed in %r: %s', instance, _t5de_hidden(_text))
                         return CompletedFuture(False)
                     if action == 'untouched' and _cg.is_audience_room(instance):
                         plainText = _text if isinstance(_text, basestring) else ''
@@ -192,7 +200,7 @@ class MQManager(object):
                         _d['to'] = int(target)
                         _d['message'] = body
                         bodyJson = _json.dumps(_d)
-                        logger.info('t5de: whisper -> %r on %r/%r: %r', target, audienceQueue, audienceMount, str(body)[:80])
+                        logger.info('t5de: whisper -> %r on %r/%r: %s', target, audienceQueue, audienceMount, _t5de_hidden(body))
                         opId = self.__connection.sendMessage(bodyJson, audienceQueue, audienceMount)
                         future = self.__successFutures[opId] = Future()
                         return future

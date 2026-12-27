@@ -38,6 +38,11 @@ MODULES = [
     ('imvu/imq/servereventtransport.pyo', 't5de:'),
     ('imvu/gecko/StandardGeckoListener.pyo', 't5deTakeLiveInvite'),
     ('imvu/fs/windows.pyo', 't5de: private asset cache'),
+    # line patches whose silent failure would put credentials or tracking back
+    ('imvu/log.pyo', 't5dePrivacyFilter'),
+    ('imvu/account.pyo', 'sendUsageData'),
+    ('imvu/prefs/__init__.pyo', 'sendUsageData'),
+    ('imvu/prefs/__init__.pyo', 'showMemoryUsage'),
 ]
 
 IMAGE_FILE_LARGE_ADDRESS_AWARE = 0x0020
@@ -133,8 +138,22 @@ def check_interface(install):
                     expected = handle.read()
                 check(archive.read(entry) == expected,
                       '%s matches t5de/sources/interface' % entry)
+        settings = archive.read('settings/SettingsController.js')
+        for name in ('frameRateLimit', 'showMemoryUsage', 'sendUsageData'):
+            check(name in settings, 'settings page offers %s' % name)
     finally:
         archive.close()
+
+
+def check_features():
+    """Behaviour tests that do not need a running client."""
+    import test_client_features
+    try:
+        test_client_features.main()
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        check(False, 'scripts/test_client_features.py passes')
 
 
 def check_runtime(install):
@@ -157,6 +176,7 @@ def main(argv):
     check_library(install)
     check_interface(install)
     check_runtime(install)
+    check_features()
 
     if problems:
         print('\n%d problem(s) - not safe to package:' % len(problems))

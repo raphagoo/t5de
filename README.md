@@ -21,6 +21,10 @@ A modified IMVU client that unlocks useful features.
 * Removed IMVU tracking features
   - Stop IMVU from fingerprinting your device
   - Stop crashes from sending reports to IMVU
+  - Stop activity reports (rooms visited, seats, modes, time in rooms, memory use); turn them
+    back on with Settings > General > Send usage data to IMVU
+* `IMVULog.log` no longer contains your login keys or the text of chats, whispers and IMs
+* Memory use in the title bar (Settings > Advanced), with a warning before the 4 GB limit
 * Removed annoying 'Shop Together' upsell ads
 * See AP products regardless of status
 
@@ -28,6 +32,7 @@ A modified IMVU client that unlocks useful features.
 
 * Join a live room as a presenter, next to the normal chat rooms
 * Live rooms appear in the chat-rooms list with live occupancy, and open from a room card
+* A full room says so, and can join by itself when a seat opens
 * Live-room chat and whispers, reaching Desktop/mobile users and their replies coming back
 * Room-card occupants: name, country flag and seat, refreshed from the room every time the
   card opens — including after closing and reopening the chat-rooms tab

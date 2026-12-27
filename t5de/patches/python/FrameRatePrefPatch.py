@@ -24,3 +24,6 @@ class FrameRatePrefPatch(PythonPatch):
             "(('30', imvu.translation.LString('30 FPS')), ('60', imvu.translation.LString('60 FPS')), "
             "('120', imvu.translation.LString('120 FPS')), ('240', imvu.translation.LString('240 FPS'))), '60')",
             indent=1)
+        # T5DE: activity reporting is opt-in (see UsageDataPatch); memory readout in the title bar
+        context.write("pref('sendUsageData', imvu.translation.LString('Send usage data to IMVU'), bool, False, recordFactOnChange=False)", indent=1)
+        context.write("pref('showMemoryUsage', imvu.translation.LString('Show memory use in the title bar'), bool, True, recordFactOnChange=False)", indent=1)
