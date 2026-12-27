@@ -214,5 +214,8 @@ The 1.4.6 release is the **single** release that carries all of this.
   Only the schedule changes (`ANIM_SCHEDULE_SITES` read their own millisecondsPerFrame); the
   animation clock keeps the chosen rate, because running effects were scaled for it when they
   started. Never call `apply_frame_rate()` with another rate for a temporary slowdown.
+- The main loop waits a frame, then adds the *current* frame time to its schedule. Changing the frame time during the
+  wait put the schedule ahead of the clock, and an unsigned compare then drew every frame at once, for good (1.4.8 ran
+  uncapped after the first switch to the background). `ANIM_LOOP_SITE` restarts the schedule when it is in the future.
 - `zero.dll` caps a frame at 5 animation steps. `_apply_catchup_limit()` keeps that at 165 ms, or
   120/240 fps would run in slow motion whenever the real rate drops below ~25/50 fps.

@@ -975,6 +975,10 @@ ANIM_FADE_FLOAT_SITES = ((0x37551, '\xd8\x0d', 16), (0x3757E, '\xf3\x0f\x5c\x05'
 # animation clock (steps of 1000 / fps ms) keeps running at the chosen rate.
 ANIM_SCHEDULE_SITES = ((0x8FA94, '\x8b\x15'), (0x8FAB0, '\xa1'), (0x8FABE, '\x8b\x35'), (0x8FE6C, '\x8b\x15'),
                        (0x8FE8F, '\xa1'), (0x8FE99, '\x8b\x15'), (0x98B4F, '\x8b\x15'), (0x98B89, '\xa1'))
+# The main loop waits one frame, then adds the frame time to its schedule. If the frame time
+# went up during the wait (8 ms waited, 66 added), the schedule is ahead of the clock; the
+# unsigned "now - schedule" is then huge and every frame is drawn at once, for good.
+ANIM_LOOP_SITE = (0x98B57, '\x8b\xf0\x2b\xc7\x89\x44\x24\x14')
 ANIM_SCHEDULE_RVA = 0xCA824        # import slot of zero.dll's millisecondsPerFrame
 # zero.dll allows at most 5 steps per frame (165 ms at 30 fps); keep that a time, not a count
 ANIM_CATCHUP_SITES = ((0x156FC, '\x83\xf8', '\x05'), (0x1570F, '\xc7\x00', '\x05\x00\x00\x00'))
@@ -1002,7 +1006,7 @@ def _animation_parameters(fps, ms, block=0, frameMs=None):
 
 
 def _animation_hook_code(block, scene):
-    """Machine code for the hooks: five (offset, code) pairs."""
+    """Machine code for the hooks: (offset, code) pairs."""
     import struct as _struct
 
     def u32(value):
@@ -1062,7 +1066,13 @@ def _animation_hook_code(block, scene):
     fadeOut = steps + '\x8b\x15' + limit                      # mov edx, [limit]
     fadeOut += '\x03\x4b\x14\x39\xd1\x76\x02\x89\xd1\x89\x4b\x14'  # counter = min(counter + ecx, edx)
     fadeOut += '\x59\x8b\x43\x0c\x8b\x53\x14\xc3'              # pop ecx; the two stock loads; ret
-    return ((64, controls), (512, gaze), (768, bubbles), (896, fadeIn), (960, fadeOut))
+    # eax = now, edi = when the last frame was due; restart from now if that is in the future
+    loop = '\x8b\xf0\x2b\xc7\x79\x04'                        # mov esi, eax; sub eax, edi; jns +4
+    loop += '\x8b\xfe\x33\xc0'                               # mov edi, esi; xor eax, eax
+    loop += '\x89\x44\x24\x14'                               # mov [esp+0x14], eax
+    end = block + 1024 + len(loop) + 5
+    loop += '\xe9' + u32(scene + ANIM_LOOP_SITE[0] + len(ANIM_LOOP_SITE[1]) - end)
+    return ((64, controls), (512, gaze), (768, bubbles), (896, fadeIn), (960, fadeOut), (1024, loop))
 
 
 def _animation_patch_sites(block, scene, fps):
@@ -1086,6 +1096,8 @@ def _animation_patch_sites(block, scene, fps):
         sites.append((rva, opcode + u32(scene + ANIM_SCHEDULE_RVA), opcode + u32(block + 44)))
     for (rva, stock), offset in ((ANIM_FADE_IN_SITE, 896), (ANIM_FADE_OUT_SITE, 960)):
         sites.append((rva, stock, '\xe8' + u32(block + offset - (scene + rva + 5)) + '\x90' * (len(stock) - 5)))
+    rva, stock = ANIM_LOOP_SITE
+    sites.append((rva, stock, '\xe9' + u32(block + 1024 - (scene + rva + 5)) + '\x90' * (len(stock) - 5)))
     rva, opcode = ANIM_FADE_DOUBLE_SITE
     sites.append((rva, opcode + u32(scene + ANIM_FADE_DOUBLE_RVA), opcode + u32(block + 24)))
     for rva, opcode in ANIM_FADE_LIMIT_SITES:

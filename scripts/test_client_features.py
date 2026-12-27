@@ -22,7 +22,7 @@ WANTED = ('_t5de_hidden', 'live_state', 'post_join', '_do_join', '_room_full', '
           'show_pending_dialogs', 'pop_pending_live_invite', '_pop_pending_live_invite', 'address_space',
           'memory_title', 'memory_warning_due', '_main_window_title', '_memory_loop',
           'fix_texture_fallback', 'room_pictures', 'background_wanted', 'set_background', '_drawn_frame_ms',
-          '_animation_parameters', '_focus_loop')
+          '_animation_parameters', '_animation_hook_code', '_animation_patch_sites', '_focus_loop')
 
 
 class Log(object):
@@ -453,6 +453,15 @@ def test_background_rate():
     assert ns['set_background'](False) and struct.unpack('<I', block.raw[40:44]) == (8,)
     assert ns['set_background'](True) and struct.unpack('<I', block.raw[40:44]) == (66,)
     assert not ns['set_background'](True)
+    # the main loop must not run ahead when the frame time goes up while it waits
+    base, scene = 0x30000000, 0x10000000
+    code = dict(ns['_animation_hook_code'](base, scene))[1024]
+    assert code.startswith('\x8b\xf0\x2b\xc7\x79\x04\x8b\xfe\x33\xc0\x89\x44\x24\x14\xe9'), repr(code)
+    assert (base + 1024 + len(code) + struct.unpack('<i', code[-4:])[0]) == scene + 0x98B5F
+    for fps in (30, 60, 120, 240):
+        site = [x for x in ns['_animation_patch_sites'](base, scene, fps) if x[0] == 0x98B57]
+        assert len(site) == 1 and len(site[0][1]) == len(site[0][2]) == 8, site
+        assert scene + 0x98B57 + 5 + struct.unpack('<i', site[0][2][1:5])[0] == base + 1024
     if sys.platform == 'win32':
         # a build machine's client is never in front: the loop must notice without errors
         ns['set_background'](False)
