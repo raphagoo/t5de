@@ -318,7 +318,91 @@ def set_live_rest_context(auth, network, serviceProvider=None):
         keep_error_bodies()
     except Exception:
         logger.exception('t5de: could not keep http error bodies')
+    try:
+        fix_texture_fallback()
+    except Exception:
+        logger.exception('t5de: could not fix the texture lookup')
     return
+
+
+def fix_texture_fallback():
+    """Try every product that has a texture, not only the first one.
+
+    A texture is looked up in several products (clothes, then body, ...). The stock
+    getFileContentsEx returns after its first candidate even when that one could not be
+    loaded, so the caller unpacks None and the material stays untextured. It also logs an
+    ERROR for each product that merely does not contain the file, which is the normal case:
+    ~950 lines in a session where two textures really failed.
+    """
+    import imvu.scene.modeldefinitionbuilder as builder
+    if getattr(builder, 't5de_texture_fallback', False):
+        return
+    NotFound = builder.ProductAssetNotFoundError
+    Return = builder.Return
+
+    @builder.task
+    def getFileContentsEx(assetSearchProducts, path, tag=None, ignoreInternal=True, matIndex=None, meshIndex=None, particleIndex=None):
+        candidates = []
+        for p in assetSearchProducts:
+            try:
+                asset = p.getMergedAsset(path, tag=tag, ignoreInternal=ignoreInternal)
+                pos = 0 if p.getProductType() == 'Avatar' else len(candidates)
+                candidates.insert(pos, asset)
+                if meshIndex is not None:
+                    material = p.getMaterialSpecsForMeshId(meshIndex).get(matIndex, {})
+                    if builder.getOverridable(material) or p.getProductType() == 'Avatar':
+                        continue
+                elif particleIndex is not None:
+                    p.getMaterialSpecsForParticle(p.getParticle(particleIndex))
+                data, key = yield candidates.pop(pos)
+                yield Return((key, data))
+            except NotFound:
+                pass
+
+        while candidates:
+            try:
+                data, key = yield candidates.pop()
+            except NotFound:
+                continue
+            yield Return((key, data))
+
+        raise NotFound('Asset failed to load. path=%r pids=%r' % (path, [p.getProductId() for p in assetSearchProducts]))
+
+    builder.getFileContentsEx = getFileContentsEx
+    builder.t5de_texture_fallback = True
+    logger.info('t5de: texture lookup tries every product')
+
+
+ROOM_PICTURE_FIELDS = ('image_url', 'rendered_image', 'themed_image_url')
+
+
+def room_pictures(data):
+    """Picture URLs of a room document, best first, in a form the old browser engine loads.
+
+    `image_url` is the picture the owner chose; `rendered_image` and `themed_image_url` are
+    the fallbacks. Values may be missing, protocol-relative (//host/..., which resolves to
+    nothing inside a chrome:// page) or wrapped in an object.
+    """
+    urls = []
+
+    def add(value):
+        if isinstance(value, dict):
+            for key in ('url', 'image_url', 'src'):
+                add(value.get(key))
+            return
+        if not isinstance(value, basestring):
+            return
+        value = value.strip()
+        if value.startswith('//'):
+            value = 'http:' + value
+        elif value.startswith('https://userimages'):
+            value = 'http://' + value[8:]
+        if re.match('https?://[^/]+/.', value) and value not in urls:
+            urls.append(value)
+
+    for field in ROOM_PICTURE_FIELDS:
+        add((data or {}).get(field))
+    return urls
 
 
 def keep_error_bodies():

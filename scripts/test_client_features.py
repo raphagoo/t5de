@@ -20,7 +20,8 @@ SOURCE = os.path.join(ROOT, 't5de', 'sources', 'python', 'imvu', 'gateway', 'Cha
 WANTED = ('_t5de_hidden', 'live_state', 'post_join', '_do_join', '_room_full', '_room_full_answer', '_is_open',
           '_wait_for_seat', '_may_retry_join', 'keep_error_bodies', '_t5de_http_error_info', 'request_dialog',
           'show_pending_dialogs', 'pop_pending_live_invite', '_pop_pending_live_invite', 'address_space',
-          'memory_title', 'memory_warning_due', '_main_window_title', '_memory_loop')
+          'memory_title', 'memory_warning_due', '_main_window_title', '_memory_loop',
+          'fix_texture_fallback', 'room_pictures')
 
 
 class Log(object):
@@ -42,7 +43,7 @@ def load():
     for node in tree.body:
         if isinstance(node, ast.FunctionDef) and node.name in WANTED:
             body.append(node)
-        elif isinstance(node, ast.Assign) and getattr(node.targets[0], 'id', '').startswith(('ROOM_FULL_', 'MEMORY_')):
+        elif isinstance(node, ast.Assign) and getattr(node.targets[0], 'id', '').startswith(('ROOM_FULL_', 'ROOM_PICTURE_', 'MEMORY_')):
             body.append(node)
     found = set(node.name for node in body if isinstance(node, ast.FunctionDef))
     assert found == set(WANTED), 'missing: %r' % sorted(set(WANTED) - found)
@@ -211,6 +212,105 @@ def test_memory_text():
     assert seen == [False, False, True, False, False, False, False, True], seen
 
 
+def test_room_pictures():
+    pictures = load()['room_pictures']
+    host = 'userimages-akm.imvu.com/a.jpg'
+    assert pictures({'image_url': '//' + host}) == ['http://' + host]
+    assert pictures({'image_url': 'https://' + host, 'rendered_image': '//' + host}) == ['http://' + host]
+    assert pictures({'image_url': None, 'rendered_image': {'url': u'https://x.imvu.com/r.png'},
+                     'themed_image_url': 'http://y/t.png'}) == [u'https://x.imvu.com/r.png', 'http://y/t.png']
+    for empty in (None, {}, {'image_url': ''}, {'image_url': 'true', 'rendered_image': 1, 'themed_image_url': False}):
+        assert pictures(empty) == [], empty
+
+
+def test_texture_fallback():
+    """Texture lookup across products: stock choice kept, failed candidates skipped."""
+    class NotFound(Exception):
+        pass
+
+    class Return(object):
+        def __init__(self, value):
+            self.value = value
+
+    def task(function):
+        def run(*args, **kw):
+            steps = function(*args, **kw)
+            step = next(steps)
+            while not isinstance(step, Return):
+                try:
+                    result = step()
+                except NotFound as error:
+                    step = steps.throw(error)
+                else:
+                    step = steps.send(result)
+            return step.value
+        return run
+
+    class Product(object):
+        """asset: None = not in this product, False = listed but cannot be loaded."""
+        def __init__(self, pid, asset, overridable=True, kind='Clothing'):
+            self.pid, self.asset, self.overridable, self.kind = pid, asset, overridable, kind
+
+        def getProductId(self):
+            return self.pid
+
+        def getProductType(self):
+            return self.kind
+
+        def getMaterialSpecsForMeshId(self, mesh):
+            return {0: {'Overridable': self.overridable}}
+
+        def getMergedAsset(self, path, tag=None, ignoreInternal=True):
+            if self.asset is None:
+                raise NotFound(path)
+
+            def load():
+                if self.asset is False:
+                    raise NotFound(path)
+                return (self.asset, 'key%d' % self.pid)
+            return load
+
+    package, scene = types.ModuleType('imvu'), types.ModuleType('imvu.scene')
+    builder = types.ModuleType('imvu.scene.modeldefinitionbuilder')
+    package.__path__ = scene.__path__ = []
+    package.scene, scene.modeldefinitionbuilder = scene, builder
+    builder.ProductAssetNotFoundError, builder.Return, builder.task = NotFound, Return, task
+    builder.getOverridable = lambda material: material.get('Overridable', False)
+    names = {'imvu': package, 'imvu.scene': scene, 'imvu.scene.modeldefinitionbuilder': builder}
+    saved = dict((name, sys.modules.get(name)) for name in names)
+    sys.modules.update(names)
+    try:
+        ns = load()
+        ns['fix_texture_fallback']()
+        lookup = builder.getFileContentsEx
+        ns['fix_texture_fallback']()
+        assert builder.getFileContentsEx is lookup, 'patched twice'
+        find = lambda *products: lookup(list(products), 'skin.tga', matIndex=0, meshIndex=0)
+        body = Product(80, 'body', kind='Avatar')
+        assert find(Product(1, None), body) == ('key80', 'body')
+        # the last overridable product wins over the body, as before
+        assert find(body, Product(1, 'one'), Product(2, 'two')) == ('key2', 'two')
+        # a fixed material is used at once
+        assert find(Product(1, 'one', overridable=False), Product(2, 'two')) == ('key1', 'one')
+        # the bug: the first choice cannot be loaded, the next one can
+        assert find(body, Product(1, 'one'), Product(2, False)) == ('key1', 'one')
+        assert find(body, Product(1, False), Product(2, False)) == ('key80', 'body')
+        assert lookup([Product(1, None), Product(2, 'two')], 'p.tga') == ('key2', 'two')
+        for hopeless in ([Product(1, None)], [Product(1, False), Product(2, False)]):
+            try:
+                find(*hopeless)
+            except NotFound:
+                pass
+            else:
+                raise AssertionError('no error for a missing texture')
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = value
+
+
 def test_title_bar():
     """A real window: the readout follows title changes and disappears when switched off."""
     import ctypes
@@ -272,7 +372,8 @@ def test_no_message_text_in_logs():
 
 
 def main():
-    tests = [test_memory_text, test_room_full, test_no_message_text_in_logs]
+    tests = [test_memory_text, test_room_full, test_no_message_text_in_logs,
+             test_room_pictures, test_texture_fallback]
     if sys.platform == 'win32':
         tests.append(test_title_bar)
     for test in tests:

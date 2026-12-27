@@ -259,7 +259,7 @@ class ChatRoomsMode(ModeWithAd, ActiveObject):
     @imvuCallHandlers.register
     @t5de_safe_handler(default={})
     def handle_t5deLiveRooms(self, context, listName='explore', roomType='live', filters=None):
-        from imvu.gateway.ChatGateway import get_room_list_cached, fetch_room_list, is_visited, is_favorite
+        from imvu.gateway.ChatGateway import get_room_list_cached, fetch_room_list, is_visited, is_favorite, room_pictures, ROOM_PICTURE_FIELDS
         if not hasattr(filters, 'get'):
             filters = {}
         cached = get_room_list_cached(listName, roomType, filters)
@@ -274,21 +274,29 @@ class ChatRoomsMode(ModeWithAd, ActiveObject):
             return
         rooms = cached
         out = []
+        filled = dict((field, 0) for field in ROOM_PICTURE_FIELDS)
+        without = 0
         for entry in rooms:
             d = entry.get('data') or {}
             if not d.get('supports_audience'):
                 continue
+            pictures = room_pictures(d)
+            without += not pictures
+            for field in ROOM_PICTURE_FIELDS:
+                filled[field] += bool(room_pictures({field: d.get(field)}))
+
             cid = d.get('customers_id')
             rid = d.get('customers_room_id')
             inst = d.get('room_instance_id') or '%s-%s' % (cid, rid)
             out.append({'id': inst, 'instanceId': inst, 
                'room_instance_id': inst, 
                'name': d.get('name') or '', 
-               'image_url': d.get('image_url'), 
+               'image_url': pictures[0] if pictures else '', 
+               'pictures': pictures, 
                'customers_id': cid, 
                'customers_room_id': rid, 
-               'customers_name': d.get('customers_name') or '', 
-               'owner': d.get('customers_name') or '', 
+               'customers_name': d.get('customers_name') or d.get('owner_avatarname') or '', 
+               'owner': d.get('customers_name') or d.get('owner_avatarname') or '', 
                'num_participants': d.get('num_participants') or 0, 
                'max_users': d.get('capacity') or d.get('max_users') or 10, 
                'description': d.get('description') or '', 
@@ -303,6 +311,9 @@ class ChatRoomsMode(ModeWithAd, ActiveObject):
                'live': True})
 
         logger.info('t5de: returning %d live rooms for list %r/%r', len(out), listName, roomType)
+        if out:
+            sample = [ (field, str(rooms[0].get('data', {}).get(field))[:120]) for field in ROOM_PICTURE_FIELDS ]
+            logger.info('t5de: room pictures: %r, none=%d, sample %r', filled, without, sample)
         return out
 
     @activemethod

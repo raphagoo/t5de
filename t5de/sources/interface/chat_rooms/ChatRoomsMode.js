@@ -348,6 +348,7 @@ ChatRoomsMode.prototype = {
                     language: _T('Unspecified'),
                     info: info
                 });
+                this.t5deSetPicture($item.find('img.thumbnail'), info.pictures || []);
                 this.$results.append($item);
                 this.chatRooms.push(room);
             }
@@ -371,6 +372,20 @@ ChatRoomsMode.prototype = {
         } catch (e) {
             if (window.console) { window.console.log('t5de: live room append failed ' + e); }
         }
+    },
+
+    // T5DE: show the first room picture that loads, else IMVU's standard room picture.
+    t5deSetPicture: function ($img, pictures) {
+        var queue = pictures.concat(['http://userimages.imvu.com/imvufiles/rooms/image/default_205.png']);
+        function next() {
+            if (queue.length) {
+                $img.attr('src', queue.shift());
+            } else {
+                $img.unbind('error', next);
+            }
+        }
+        $img.bind('error', next);
+        next();
     },
 
     // T5DE: per-tile extras. Python answers from its caches and starts the reads it needs,
