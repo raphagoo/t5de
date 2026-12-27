@@ -4,6 +4,18 @@ T5DE is a modified **IMVU Classic** client (currently **554.10**, Python 2.7) sh
 Windows NSIS installer. This file is the orientation for the next session: where things are,
 how the patcher works, how to build/release, and the non-obvious traps.
 
+## IMPORTANT: test locally first, release only when Raphael says so
+
+1. **Apply every change to the installed T5DE client first** (`%LOCALAPPDATA%\IMVUClient`), so
+   Raphael can test it for real. IMVU must be fully closed. Back up the files being replaced to
+   `_t5de_backup\pre-<version>` and keep the `_t5de_kit` sources in sync.
+2. **Never release on GitHub until Raphael explicitly says to.** Releasing means pushing or
+   merging to `master`, creating or moving a version tag, and creating or editing a GitHub
+   release. Passing tests, a green build or "it works" is not permission to release.
+3. Permission covers that one release only. Ask again for the next one.
+
+Work in progress may go on a separate branch (CI then makes a test build without a release).
+
 ## Where things are
 
 | thing | where |
