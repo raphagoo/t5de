@@ -779,6 +779,146 @@ def _frame_rate_from_pref():
     return fps
 
 
+# Animation timing. Products store starting delays, ramps, loop points and durations as
+# counts of 30 fps frames, but SceneWindow.dll compares them with the running step count,
+# so they expire 2/4/8x too early at 60/120/240 fps. GazeState (which also triggers the
+# 'blink' action from its step countdown) and the cross-fades count steps as well.
+# RVAs and stock bytes are for the SceneWindow.dll shipped with 554.10; nothing is
+# touched when the bytes differ.
+ANIM_CONTROLS_RVA = 0x13D1C        # tail of the helper that fills every EffectControls
+ANIM_GAZE_CALL_RVA = 0x67389       # SceneObject::step -> GazeState::step
+ANIM_GAZE_STEP_RVA = 0x5A510
+# startingDelay, rampUp, rampDown, loopSectionStart, loopSectionEnd, duration
+ANIM_CONTROL_FIELDS = (0x08, 0x14, 0x18, 0x1C, 0x20, 0x28)
+ANIM_GAZE_PAD = 0x3A               # unused padding byte in GazeState, holds the sub-step
+ANIM_FADE_STEPS = 10
+ANIM_FADE_LIMIT_SITES = ((0x37401, '\x83\xfa'), (0x37436, '\x83\x78\x48'), (0x37461, '\x83\x7b\x14'))
+ANIM_FADE_FLOAT_SITES = ((0x37551, '\xd8\x0d'), (0x3757E, '\xf3\x0f\x5c\x05'), (0x3758E, '\xf3\x0f\x58\x05'))
+ANIM_FADE_FLOAT_RVA = 0xD3E50
+ANIM_FADE_DOUBLE_SITE = (0x373CC, '\xdd\x05')
+ANIM_FADE_DOUBLE_RVA = 0xCBA40
+
+
+def _animation_parameters(fps, ms):
+    """Data block read by the hooks: frame ratio, gaze divider, cross-fade step."""
+    import struct as _struct
+    divider = max(1, int(fps) // 30)
+    shift = {1: 0, 2: 1, 4: 2, 8: 3}[divider]
+    if divider == 1:
+        num, den = 1, 1
+    else:
+        # (1000 / 30 ms per authored frame) / (ms per step)
+        num, den = 100, 3 * ms
+    step = 1.0 / (ANIM_FADE_STEPS * divider)
+    return _struct.pack('<IIIIf4xd', num, den, divider - 1, shift, step, step)
+
+
+def _animation_hook_code(block, scene):
+    """Machine code for the two hooks: (controls stub, gaze stub), at block+64 / block+512."""
+    import struct as _struct
+
+    def u32(value):
+        return _struct.pack('<I', value & 0xFFFFFFFF)
+
+    num, den, mask, shift = [u32(block + offset) for offset in (0, 4, 8, 12)]
+    # ebx = EffectControls*; field = (field * num + den / 2) / den, left alone on overflow
+    controls = '\x50\x51\x52'                                   # push eax, ecx, edx
+    for field in ANIM_CONTROL_FIELDS:
+        controls += '\x8b\x43' + chr(field)                     # mov eax, [ebx+field]
+        controls += '\xf7\x25' + num                            # mul dword [num]
+        controls += '\x8b\x0d' + den + '\xd1\xe9'               # mov ecx, [den]; shr ecx, 1
+        controls += '\x01\xc8\x83\xd2\x00'                      # add eax, ecx; adc edx, 0
+        controls += '\x3b\x15' + den + '\x73\x09'               # cmp edx, [den]; jae +9
+        controls += '\xf7\x35' + den                            # div dword [den]
+        controls += '\x89\x43' + chr(field)                     # mov [ebx+field], eax
+    controls += '\x5a\x59\x58'                                  # pop edx, ecx, eax
+    controls += '\x5f\x5e\x8b\xc3\x5b'                          # the five stock bytes
+    end = block + 64 + len(controls) + 5
+    controls += '\xe9' + u32(scene + ANIM_CONTROLS_RVA + 5 - end)
+    # ecx = GazeState*, [esp+4] = FrameInterval*; run only every (mask + 1)th step
+    gaze = '\x8b\x44\x24\x04\x8b\x00'                          # mov eax, [esp+4]; mov eax, [eax]
+    gaze += '\x0f\xb6\x51' + chr(ANIM_GAZE_PAD)                # movzx edx, byte [ecx+pad]
+    gaze += '\x23\x15' + mask + '\x01\xd0'                     # and edx, [mask]; add eax, edx
+    gaze += '\x89\xc2\x23\x15' + mask                         # mov edx, eax; and edx, [mask]
+    gaze += '\x88\x51' + chr(ANIM_GAZE_PAD)                    # mov [ecx+pad], dl
+    gaze += '\x51\x8b\x0d' + shift + '\xd3\xe8\x59'           # push ecx; mov ecx, [shift]; shr eax, cl; pop ecx
+    gaze += '\x8b\x54\x24\x04'                                # mov edx, [esp+4]
+    gaze += '\xff\x72\x0c\xff\x72\x08\xff\x72\x04\x50'        # copy of the interval, new count
+    gaze += '\x54'                                            # push esp (FrameInterval*)
+    end = block + 512 + len(gaze) + 5
+    gaze += '\xe8' + u32(scene + ANIM_GAZE_STEP_RVA - end)     # call GazeState::step (ret 4)
+    gaze += '\x83\xc4\x10\xc2\x04\x00'                        # add esp, 16; ret 4
+    return controls, gaze
+
+
+def _animation_patch_sites(block, scene, fps):
+    """[(rva, stock bytes, patched bytes)] for SceneWindow.dll."""
+    import struct as _struct
+
+    def u32(value):
+        return _struct.pack('<I', value & 0xFFFFFFFF)
+
+    limit = ANIM_FADE_STEPS * max(1, int(fps) // 30)
+    sites = [
+     (ANIM_CONTROLS_RVA, '\x5f\x5e\x8b\xc3\x5b',
+      '\xe9' + u32(block + 64 - (scene + ANIM_CONTROLS_RVA + 5))),
+     (ANIM_GAZE_CALL_RVA, '\xe8' + u32(ANIM_GAZE_STEP_RVA - (ANIM_GAZE_CALL_RVA + 5)),
+      '\xe8' + u32(block + 512 - (scene + ANIM_GAZE_CALL_RVA + 5)))]
+    for rva, opcode in ANIM_FADE_FLOAT_SITES:
+        sites.append((rva, opcode + u32(scene + ANIM_FADE_FLOAT_RVA), opcode + u32(block + 16)))
+    rva, opcode = ANIM_FADE_DOUBLE_SITE
+    sites.append((rva, opcode + u32(scene + ANIM_FADE_DOUBLE_RVA), opcode + u32(block + 24)))
+    for rva, opcode in ANIM_FADE_LIMIT_SITES:
+        sites.append((rva, opcode + chr(ANIM_FADE_STEPS), opcode + chr(limit)))
+    return sites
+
+
+def _apply_animation_timing(kernel32, scene, fps, ms):
+    """Keep delays, loops, fades, gaze and blinking at their 30 fps speed."""
+    import ctypes
+    kernel32.VirtualAlloc.restype = ctypes.c_void_p
+    kernel32.VirtualAlloc.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32]
+    kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel32.GetCurrentProcess.argtypes = []
+    kernel32.FlushInstructionCache.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t]
+    block = _LIVE.get('animationTimingBlock')
+    installed = _LIVE.get('animationTimingBytes')
+    if not block:
+        block = kernel32.VirtualAlloc(None, 4096, 0x3000, 0x40)  # commit+reserve, RWX
+        if not block:
+            logger.info('t5de: no memory for the animation timing hooks')
+            return False
+        _LIVE['animationTimingBlock'] = block
+        controls, gaze = _animation_hook_code(block, scene)
+        ctypes.memmove(block + 64, controls, len(controls))
+        ctypes.memmove(block + 512, gaze, len(gaze))
+    sites = _animation_patch_sites(block, scene, fps)
+    for index, (rva, stock, patched) in enumerate(sites):
+        expected = installed[index] if installed else stock
+        if ctypes.string_at(scene + rva, len(stock)) != expected:
+            logger.info('t5de: unexpected SceneWindow.dll bytes at %#x - animation timing not scaled', rva)
+            return False
+    opened = []
+    try:
+        for rva, stock, patched in sites:
+            oldProtect = ctypes.c_uint32(0)
+            if not kernel32.VirtualProtect(scene + rva, len(patched), 0x40, ctypes.byref(oldProtect)):
+                logger.info('t5de: could not unlock SceneWindow.dll at %#x - animation timing not scaled', rva)
+                return False
+            opened.append((scene + rva, len(patched), oldProtect.value))
+        parameters = _animation_parameters(fps, ms)
+        ctypes.memmove(block, parameters, len(parameters))
+        for rva, stock, patched in sites:
+            ctypes.memmove(scene + rva, patched, len(patched))
+        _LIVE['animationTimingBytes'] = [patched for rva, stock, patched in sites]
+    finally:
+        for address, size, protect in reversed(opened):
+            kernel32.VirtualProtect(address, size, protect, ctypes.byref(ctypes.c_uint32(0)))
+        kernel32.FlushInstructionCache(kernel32.GetCurrentProcess(), None, 0)
+    logger.info('t5de: animation timing scaled for %r fps (delays/loops/fades/gaze/blink at 30 fps speed)', fps)
+    return True
+
+
 def apply_frame_rate():
     """Write the preferred frame rate into zero.dll's loaded image.
 
@@ -878,6 +1018,7 @@ def apply_frame_rate():
                 kernel32.VirtualProtect(scene + site, 4, oldProtect.value, ctypes.byref(oldProtect))
         logger.info('t5de: frame rate set to %r fps (%r ms/frame); camera easing %.4f/%.4f per frame, chase %r frames',
                     fps, ms, fast, slow, chase)
+        _apply_animation_timing(kernel32, scene, fps, ms)
     except Exception:
         logger.exception('t5de: could not apply the frame rate')
     return
