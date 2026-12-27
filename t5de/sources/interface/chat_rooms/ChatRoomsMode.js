@@ -375,8 +375,40 @@ ChatRoomsMode.prototype = {
     },
 
     // T5DE: show the first room picture that loads, else IMVU's standard room picture.
+    // The stock tile pins the picture to the top and clips it at 91px, which cuts tall ones.
+    // Here the whole picture is centred, over a dimmed enlarged copy that fills the sides.
+    // Sizes are computed because this browser engine (Gecko 1.9.2) has no object-fit.
     t5deSetPicture: function ($img, pictures) {
+        var WIDTH = 205, HEIGHT = 91;
         var queue = pictures.concat(['http://userimages.imvu.com/imvufiles/rooms/image/default_205.png']);
+        var $box = $('<div class="t5de-picture"></div>').css({
+            position: 'absolute', top: '1px', left: '1px', width: WIDTH + 'px', height: HEIGHT + 'px',
+            overflow: 'hidden', background: '#000'
+        });
+        var $back = $('<img alt="">');
+        $img.before($box);
+        $box.append($back).append($img);
+
+        function place($picture, scale, width, height) {
+            var w = Math.round(width * scale), h = Math.round(height * scale);
+            $picture.css({
+                position: 'absolute', width: w + 'px', height: h + 'px', minHeight: '0', clip: 'auto',
+                left: Math.round((WIDTH - w) / 2) + 'px', top: Math.round((HEIGHT - h) / 2) + 'px',
+                backgroundColor: 'transparent'
+            });
+        }
+        function fit() {
+            var width = $img[0].naturalWidth, height = $img[0].naturalHeight;
+            if (!width || !height) {
+                return;
+            }
+            place($img, Math.min(WIDTH / width, HEIGHT / height), width, height);
+            if ($back.attr('src') !== $img.attr('src')) {
+                $back.attr('src', $img.attr('src'));
+            }
+            place($back, Math.max(WIDTH / width, HEIGHT / height), width, height);
+            $back.css('opacity', 0.35);
+        }
         function next() {
             if (queue.length) {
                 $img.attr('src', queue.shift());
@@ -384,7 +416,7 @@ ChatRoomsMode.prototype = {
                 $img.unbind('error', next);
             }
         }
-        $img.bind('error', next);
+        $img.bind('load', fit).bind('error', next);
         next();
     },
 
@@ -611,7 +643,10 @@ ChatRoomsMode.prototype = {
 
     stopGifAnimationWhenMouseOver : function() {
         this.canvasEl = null;
-        var roomPanelBd = this.$results.find('div.room > div.bd')
+        // T5DE: live tiles place their picture themselves; the canvas would stretch it on hover
+        var roomPanelBd = this.$results.find('div.room > div.bd').filter(function() {
+            return !$(this).closest('.t5de-live-room').length;
+        });
         roomPanelBd.mouseenter(function(eventObject) {
             if (this.canvasEl == null) {
                 var elThumb = $(eventObject.currentTarget).find('img.thumbnail');
