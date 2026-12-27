@@ -311,6 +311,85 @@ def test_texture_fallback():
                 sys.modules[name] = value
 
 
+def test_names_of_new_arrivals():
+    """Nobody shows up as "User 123" when their name is known or about to be."""
+    path = os.path.join(ROOT, 't5de', 'sources', 'python', 'im', 'StateBroadcaster.py')
+    wanted = ('_t5de_hidden', '_t5de_known_name', '_t5de_sender_name', '_t5de_deliver', '_t5de_has_avatar')
+    body = [node for node in ast.parse(open(path).read()).body
+            if (isinstance(node, ast.FunctionDef) and node.name in wanted)
+            or (isinstance(node, ast.Assign) and getattr(node.targets[0], 'id', '') in ('NAME_WAIT', 'NAME_POLL', '_T5DE_HELD'))]
+    assert len(body) == len(wanted) + 3
+    audience, docs, shown, tasks = [], {}, [], []
+
+    class Window(object):
+        avatars = ()
+
+        def pyAvForUserId(self, uid):
+            return uid if uid in self.avatars else None
+
+        def attachTask(self, steps):
+            tasks.append(steps)
+
+    class Dispatcher(object):
+        def notifyNewMessage(self, message):
+            shown.append(('avatar', message))
+
+    gateway = types.ModuleType('imvu.gateway.ChatGateway')
+    gateway.audience_participants = lambda instance: audience
+    gateway.fetch_user_doc = lambda uid: docs.get(uid) or {'name': ''}
+    names = {'imvu': types.ModuleType('imvu'), 'imvu.gateway': types.ModuleType('imvu.gateway'),
+             'imvu.gateway.ChatGateway': gateway}
+    names['imvu'].__path__ = names['imvu.gateway'].__path__ = []
+    names['imvu'].gateway, names['imvu.gateway'].ChatGateway = names['imvu.gateway'], gateway
+    saved = dict((name, sys.modules.get(name)) for name in names)
+    sys.modules.update(names)
+    ns = {'logger': Log(), 'task': lambda f: f, 'Sleep': lambda seconds: seconds, '_t5de_instance_of': lambda w: '7-1'}
+    exec(compile(ast.Module(body), path, 'exec'), ns)
+    ns['_t5de_show_message_without_avatar'] = lambda w, sender, text, to=0: shown.append((ns['_t5de_sender_name'](w, sender), text))
+    window = Window()
+    say = lambda uid, text: ns['_t5de_deliver'](window, uid, text, 0, Dispatcher(), text)
+    try:
+        # the reported case: in the audience list, avatar not loaded
+        audience.append({'userId': 5, 'name': u'\U0001f573', 'avatarname': 'GGM275'})
+        say(5, 'Goodmorning!')
+        assert shown == [('GGM275', 'Goodmorning!')] and not tasks, shown
+        # unknown: held, then shown in order once the name arrives
+        del shown[:]
+        say(6, 'one')
+        say(6, 'two')
+        assert not shown and len(tasks) == 1
+        steps = tasks.pop()
+        next(steps)
+        docs[6] = {'name': 'Display', 'raw': {'username': 'Six'}}
+        assert list(steps) == [] and shown == [('Six', 'one'), ('Six', 'two')], shown
+        # the avatar loads first
+        del shown[:]
+        say(7, 'hi')
+        steps = tasks.pop()
+        next(steps)
+        window.avatars = (7,)
+        list(steps)
+        say(7, 'again')
+        assert shown == [('avatar', 'hi'), ('avatar', 'again')], shown
+        # never named: still shown, after a bounded wait
+        del shown[:]
+        say(8, 'hello')
+        assert sum(tasks.pop()) <= 4.2 and shown == [('User 8', 'hello')], shown
+        # window closed while waiting: nothing is left behind
+        say(9, 'bye')
+        steps = tasks.pop()
+        next(steps)
+        steps.close()
+        assert not ns['_T5DE_HELD']
+        assert not [line for line in ns['logger'].lines if line.startswith('EXCEPTION')], ns['logger'].lines
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = value
+
+
 def test_live_rooms_for_everyone():
     """Entering a room must look for its live channel on every PC.
 
@@ -416,7 +495,8 @@ def test_no_message_text_in_logs():
 def main():
     tests = [test_memory_text, test_room_full, test_no_message_text_in_logs,
              test_room_pictures, test_texture_fallback,
-             test_live_rooms_for_everyone, test_nothing_personal]
+             test_live_rooms_for_everyone, test_nothing_personal,
+             test_names_of_new_arrivals]
     if sys.platform == 'win32':
         tests.append(test_title_bar)
     for test in tests:

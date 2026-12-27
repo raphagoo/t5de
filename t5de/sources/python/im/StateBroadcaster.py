@@ -143,7 +143,9 @@ def _t5de_cache_audience(sessionWindow, state):
                 continue
             seen.add(uid)
             name = pv.get('display_name') or pv.get('avatarname') or pv.get('username') or ''
-            audience.append({'userId': uid, 'name': name})
+            # `avatarname` is the name the classic chat shows ("GGM275 joined the chat");
+            # `display_name` is free text and may be a lone emoji
+            audience.append({'userId': uid, 'name': name, 'avatarname': pv.get('avatarname') or ''})
         set_audience_participants(instanceId, audience)
         logger.info('t5de: AUDIENCE %d participant(s) for %r', len(audience), instanceId)
     except Exception:
@@ -196,16 +198,81 @@ def _t5de_has_avatar(sessionWindow, userId):
         return False
 
 
-def _t5de_sender_name(sessionWindow, sender):
-    """Display name for a sender with no avatar controller (audience member)."""
+def _t5de_known_name(sessionWindow, sender):
+    """Name of a sender with no avatar controller yet, or '' while it is unknown.
+
+    The room's audience list usually has it seconds before the first message; the user
+    document is only fetched (in the background) when it does not.
+    """
     try:
-        from imvu.gateway.ChatGateway import fetch_user_doc
-        info = fetch_user_doc(sender)
-        if info and info.get('name'):
-            return info['name']
+        from imvu.gateway.ChatGateway import audience_participants, fetch_user_doc
+        for person in audience_participants(_t5de_instance_of(sessionWindow)):
+            if str(person.get('userId')) == str(sender):
+                name = person.get('avatarname') or person.get('name')
+                if name:
+                    return name
+        info = fetch_user_doc(sender) or {}
+        return (info.get('raw') or {}).get('username') or info.get('name') or ''
     except Exception:
-        pass
-    return 'User %s' % sender
+        logger.exception('t5de: could not look up the name of %r', sender)
+        return ''
+
+
+def _t5de_sender_name(sessionWindow, sender):
+    return _t5de_known_name(sessionWindow, sender) or 'User %s' % sender
+
+
+NAME_WAIT = 4.0          # longest a message waits for its sender's name, in seconds
+NAME_POLL = 0.1
+_T5DE_HELD = {}          # (window id, sender) -> messages waiting for that name, in order
+
+
+def _t5de_deliver(sessionWindow, sender, text, toCid, dispatcher, message):
+    """Show a chat line; when the sender has neither avatar nor name yet, wait for one.
+
+    Later lines of the same person queue behind the waiting one, so their order is kept.
+    """
+    def show():
+        if getattr(sessionWindow, 'isDisposed', lambda: False)():
+            return
+        if _t5de_has_avatar(sessionWindow, sender):
+            dispatcher.notifyNewMessage(message)
+        else:
+            _t5de_show_message_without_avatar(sessionWindow, sender, text, toCid)
+
+    def ready():
+        return _t5de_has_avatar(sessionWindow, sender) or bool(_t5de_known_name(sessionWindow, sender))
+
+    key = (id(sessionWindow), sender)
+    if key in _T5DE_HELD:
+        _T5DE_HELD[key].append(show)
+        return
+    if sessionWindow is None or ready():
+        show()
+        return
+
+    @task
+    def showWhenNamed():
+        try:
+            waited = 0.0
+            while waited < NAME_WAIT and not ready():
+                yield Sleep(NAME_POLL)
+                waited += NAME_POLL
+        finally:
+            for held in _T5DE_HELD.pop(key, []):
+                try:
+                    held()
+                except Exception:
+                    logger.exception('t5de: could not show a held message from %r', sender)
+
+    _T5DE_HELD[key] = [show]
+    logger.info('t5de: holding a message until the name of %r is known', sender)
+    try:
+        sessionWindow.attachTask(showWhenNamed())
+    except Exception:
+        logger.exception('t5de: could not wait for the name of %r', sender)
+        _T5DE_HELD.pop(key, None)
+        show()
 
 
 def _t5de_show_message_without_avatar(sessionWindow, sender, text, toCid=0):
@@ -327,12 +394,8 @@ def _t5de_handle_chat(message, sessionWindow=None, instanceId=None):
                                 logger.info('t5de: no dispatcher for %r, whisper dropped', instanceId)
                                 return
 
-                        if not _t5de_has_avatar(sessionWindow, senderInt):
-                            if _t5de_show_message_without_avatar(sessionWindow, senderInt, body, toCid):
-                                logger.info('t5de: WHISPER from %r (no avatar yet, shown directly): %s', senderInt, _t5de_hidden(body))
-                            return
                         msg = im.common.ImMessage(message=body, timestamp=_time.time(), fromId=senderInt, toId=toCid, isMacroExpansionMsg=False)
-                        dispatcher.notifyNewMessage(msg)
+                        _t5de_deliver(sessionWindow, senderInt, body, toCid, dispatcher, msg)
                         logger.info('t5de: WHISPER from %r (room %r): %s', senderInt, instanceId, _t5de_hidden(body))
                         return
                     if isinstance(text, basestring) and text.lstrip().startswith('*'):
@@ -365,12 +428,8 @@ def _t5de_handle_chat(message, sessionWindow=None, instanceId=None):
                             if dispatcher is None:
                                 return
 
-                        if not _t5de_has_avatar(sessionWindow, senderInt):
-                            if _t5de_show_message_without_avatar(sessionWindow, senderInt, str(text), me):
-                                logger.info('t5de: WHISPER from %r (no avatar yet, shown directly): %s', senderInt, _t5de_hidden(text))
-                            return
                         msg = im.common.ImMessage(message=text, timestamp=_time.time(), fromId=senderInt, toId=me, isMacroExpansionMsg=False)
-                        dispatcher.notifyNewMessage(msg)
+                        _t5de_deliver(sessionWindow, senderInt, text, me, dispatcher, msg)
                         logger.info('t5de: WHISPER from %r (room %r): %s', senderInt, instanceId, _t5de_hidden(text))
                         return
 
@@ -390,12 +449,7 @@ def _t5de_handle_chat(message, sessionWindow=None, instanceId=None):
             if _t5de_is_duplicate(instanceId, str(sender), text):
                 logger.info('t5de: duplicate chat from %r dropped (mirrored line)', str(sender))
                 return
-        if not _t5de_has_avatar(sessionWindow, sender):
-            _t5de_show_message_without_avatar(sessionWindow, sender, text, 0)
-            logger.info('t5de: CHAT from %r (room %r, no avatar yet - shown directly): %s',
-                        sender, instanceId, _t5de_hidden(text))
-            return
-        dispatcher.notifyNewMessage(msg)
+        _t5de_deliver(sessionWindow, sender, text, 0, dispatcher, msg)
         logger.info('t5de: CHAT from %r (room %r): %s', sender, instanceId, _t5de_hidden(text))
     except Exception:
         logger.exception('t5de: chat dispatch failed')
