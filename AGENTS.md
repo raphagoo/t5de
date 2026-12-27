@@ -210,6 +210,9 @@ The 1.4.6 release is the **single** release that carries all of this.
   ran when `_t5de_work\\version_override.txt` existed, i.e. only on the developer's PC, so live
   rooms never connected for users. `test_nothing_personal` fails the build when shipped sources
   contain a user path or a fixed customer id.
+- `StateBroadcaster` sends only changed lines periodically (stock resends everything). A new arrival may not be listening
+  yet when we answer the join, so the full state is repeated after 5 s and with the next periodic send. Without that the
+  outfit is lost for good and they see the default body (1.4.8 and older).
 - Background frame rate (`lowerBackgroundFps`, on): without focus for 1 s the client draws at 15 fps.
   Only the schedule changes (`ANIM_SCHEDULE_SITES` read their own millisecondsPerFrame); the
   animation clock keeps the chosen rate, because running effects were scaled for it when they

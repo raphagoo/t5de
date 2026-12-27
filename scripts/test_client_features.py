@@ -391,6 +391,36 @@ def test_names_of_new_arrivals():
                 sys.modules[name] = value
 
 
+def test_outfit_reaches_new_arrivals():
+    path = os.path.join(ROOT, 't5de', 'sources', 'python', 'im', 'StateBroadcaster.py')
+    body = [node for node in ast.parse(open(path).read()).body
+            if getattr(node, 'name', '') == '_t5de_lines_to_send'
+            or (isinstance(node, ast.Assign) and getattr(node.targets[0], 'id', '').startswith('T5DE_REPEAT_'))]
+    assert len(body) == 3
+    ns = {}
+    exec(compile(ast.Module(body), path, 'exec'), ns)
+    memory, state = {}, ['*use 1 2', '*msg SeatAssignment 0 5 1 0']
+
+    def send(reason, now, lines=state):
+        to_send, _, again = ns['_t5de_lines_to_send'](memory, lines, reason, now)
+        return (to_send, again)
+
+    joined, periodic, repeat = 'Other avatar joined chat', 'periodic state send', ns['T5DE_REPEAT_REASON']
+    assert send(periodic, 100) == (state, False)
+    assert send(periodic, 130) == ([], False)
+    assert send(joined, 140) == (state, True)       # may be too early for the new arrival
+    assert send(joined, 141) == ([], False)         # a second one: covered by the repeat
+    assert send(repeat, 145) == (state, False)
+    assert send(periodic, 160) == (state, False)    # one full periodic send after a join
+    assert send(periodic, 190) == ([], False)
+    moved = ['*use 1 2', '*msg SeatAssignment 0 5 2 0']
+    assert send(periodic, 220, moved) == (moved[1:], False)
+    # rate-limited with a change in between: the change still goes out
+    assert send(joined, 300, moved) == (moved, True)
+    assert send(joined, 301, state) == ([], False)
+    assert send(repeat, 305, state) == (state, False)
+
+
 def test_live_rooms_for_everyone():
     """Entering a room must look for its live channel on every PC.
 
@@ -540,7 +570,8 @@ def main():
     tests = [test_memory_text, test_room_full, test_no_message_text_in_logs,
              test_room_pictures, test_texture_fallback,
              test_live_rooms_for_everyone, test_nothing_personal,
-             test_names_of_new_arrivals, test_background_rate]
+             test_names_of_new_arrivals, test_outfit_reaches_new_arrivals,
+             test_background_rate]
     if sys.platform == 'win32':
         tests.append(test_title_bar)
     for test in tests:

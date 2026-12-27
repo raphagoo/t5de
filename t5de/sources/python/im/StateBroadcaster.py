@@ -457,6 +457,38 @@ def _t5de_handle_chat(message, sessionWindow=None, instanceId=None):
     return
 
 
+T5DE_REPEAT_REASON = 'repeat for new arrivals'
+T5DE_REPEAT_AFTER = 5.0
+
+
+def _t5de_lines_to_send(memory, lines, reason, now):
+    """(lines to send, note for the log, repeat in a few seconds).
+
+    Periodic sends carry only what changed. Somebody who has just joined may not be
+    listening yet when the full state is sent, and would then keep us in the default body
+    for good: send it once more a few seconds later, and in full with the next periodic send.
+    """
+    previous = memory.get('lines')
+    memory['lines'] = set(lines)
+    if 'periodic' in reason.lower():
+        if previous is None or memory.pop('full', False):
+            return (lines, 'full state sent', False)
+        changed = [ line for line in lines if line not in previous ]
+        return (changed, 'changed state sent' if changed else 'nothing changed', False)
+    if reason == T5DE_REPEAT_REASON:
+        memory['repeating'] = False
+        memory['time'] = now
+        return (lines, 'full state repeated', False)
+    memory['full'] = True
+    again = not memory.get('repeating')
+    memory['repeating'] = True
+    if now - memory.get('time', 0) < 3.0:
+        memory['lines'] = previous
+        return ([], 'full send rate-limited, repeat follows', again)
+    memory['time'] = now
+    return (lines, 'full state re-announced', again)
+
+
 class StateBroadcaster(TaskOwner):
 
     def __init__(self, sessionWindow, serviceProvider):
@@ -694,38 +726,26 @@ class StateBroadcaster(TaskOwner):
         self.attachTask(self.broadcast(event.info['reason']))
 
     @task
+    def __t5de_repeatState(self):
+        yield Sleep(T5DE_REPEAT_AFTER)
+        if not self.__sessionWindow.isDisposed():
+            yield self.broadcast(T5DE_REPEAT_REASON)
+
+    @task
     def broadcast(self, reason):
         state = yield self.__sessionWindow.myState()
         try:
             lines = list(state or [])
         except Exception:
             lines = []
-        else:
-            reasonText = str(reason)
-            periodic = 'periodic' in reasonText.lower()
-            previous = getattr(self, '_t5de_lastLines', None)
-            if not periodic:
-                now = _time.time()
-                lastFull = getattr(self, '_t5de_lastFullSend', 0)
-                if now - lastFull < 3.0:
-                    logger.info('t5de: broadcast skipped (%s): full send rate-limited', reason)
-                    return
-                self._t5de_lastFullSend = now
-                to_send = lines
-                logger.info('t5de: full state re-announced (%s): %d line(s)', reason, len(to_send))
-            else:
-                if previous is not None and previous == set(lines):
-                    logger.info('t5de: broadcast skipped (%s): state unchanged', reason)
-                    return
-                to_send = lines if previous is None else [ line for line in lines if line not in previous ]
-            self._t5de_lastLines = set(lines)
-
-        if not to_send:
-            logger.info('t5de: broadcast skipped (%s): no changed lines', reason)
-            return
-        else:
+        memory = self.__dict__.setdefault('_t5de_sent', {})
+        to_send, note, again = _t5de_lines_to_send(memory, lines, str(reason), _time.time())
+        logger.info('t5de: %s (%s): %d line(s)', note, reason, len(to_send))
+        if again:
+            self.attachTask(self.__t5de_repeatState())
+        if to_send:
             logger.info('StateBroadcaster.broadcast(): sending %r reason: %r', to_send, reason)
             for line in to_send:
                 self.__sessionWindow.getSession().sendImMessage(messageText=line)
 
-            return
+        return
