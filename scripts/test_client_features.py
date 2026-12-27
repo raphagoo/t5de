@@ -505,6 +505,12 @@ def test_background_rate():
         assert not [line for line in ns['logger'].lines if line.startswith('EXCEPTION')], ns['logger'].lines
         print('     focus loop: background=%r pid=%r' % (ns['_LIVE'].get('inBackground'), real()))
 
+        def fail(*args):
+            raise RuntimeError('stop')
+        ns['background_wanted'] = fail      # five failures end the loop
+        worker.join(5)
+        assert not worker.is_alive()        # a thread left behind can break the exit code
+
 
 def test_title_bar():
     """A real window: the readout follows title changes and disappears when switched off."""
