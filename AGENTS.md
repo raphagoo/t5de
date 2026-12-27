@@ -4,7 +4,7 @@ T5DE is a modified **IMVU Classic** client (currently **554.10**, Python 2.7) sh
 Windows NSIS installer. This file is the orientation for the next session: where things are,
 how the patcher works, how to build/release, and the non-obvious traps.
 
-## IMPORTANT: test locally first, release only when Raphael says so
+## IMPORTANT: test locally first, release only when Dev says so
 
 1. **Apply every change to the installed T5DE client first** (`%LOCALAPPDATA%\IMVUClient`), so
    Raphael can test it for real. IMVU must be fully closed. Back up the files being replaced to
