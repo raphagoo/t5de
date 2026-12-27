@@ -21,7 +21,8 @@ WANTED = ('_t5de_hidden', 'live_state', 'post_join', '_do_join', '_room_full', '
           '_wait_for_seat', '_may_retry_join', 'keep_error_bodies', '_t5de_http_error_info', 'request_dialog',
           'show_pending_dialogs', 'pop_pending_live_invite', '_pop_pending_live_invite', 'address_space',
           'memory_title', 'memory_warning_due', '_main_window_title', '_memory_loop',
-          'fix_texture_fallback', 'room_pictures')
+          'fix_texture_fallback', 'room_pictures', 'background_wanted', 'set_background', '_drawn_frame_ms',
+          '_animation_parameters', '_focus_loop')
 
 
 class Log(object):
@@ -43,7 +44,7 @@ def load():
     for node in tree.body:
         if isinstance(node, ast.FunctionDef) and node.name in WANTED:
             body.append(node)
-        elif isinstance(node, ast.Assign) and getattr(node.targets[0], 'id', '').startswith(('ROOM_FULL_', 'ROOM_PICTURE_', 'MEMORY_')):
+        elif isinstance(node, ast.Assign) and getattr(node.targets[0], 'id', '').startswith(('ROOM_FULL_', 'ROOM_PICTURE_', 'MEMORY_', 'BACKGROUND_', 'ANIM_')):
             body.append(node)
     found = set(node.name for node in body if isinstance(node, ast.FunctionDef))
     assert found == set(WANTED), 'missing: %r' % sorted(set(WANTED) - found)
@@ -432,6 +433,40 @@ def test_nothing_personal():
                         assert not personal.search(line), '%s:%d %s' % (name, number, line.strip()[:120])
 
 
+def test_background_rate():
+    ns = load()
+    look = ns['background_wanted']
+    state, seen = None, []
+    for now, focused in ((0, True), (1, False), (1.5, False), (2.1, False), (2.2, True), (2.3, False), (2.4, True), (3, False), (4, False)):
+        wanted, state = look(focused, state, now, True)
+        seen.append(wanted)
+    assert seen == [False, False, False, True, False, False, False, False, True], seen
+    assert look(False, 0, 99, False) == (False, None), 'switched off in the settings'
+    ms = ns['_drawn_frame_ms']
+    assert ms(4) == 4
+    assert ns['set_background'](True) is False      # hooks not installed: remembered, nothing written
+    assert (ms(4), ms(33), ms(100)) == (66, 66, 100)
+    import ctypes
+    import struct
+    block = ctypes.create_string_buffer(64)
+    ns['_LIVE'].update(animationTimingBlock=ctypes.addressof(block), animationFps=(120, 8), animationTimingBytes=['x'])
+    assert ns['set_background'](False) and struct.unpack('<I', block.raw[40:44]) == (8,)
+    assert ns['set_background'](True) and struct.unpack('<I', block.raw[40:44]) == (66,)
+    assert not ns['set_background'](True)
+    if sys.platform == 'win32':
+        # a build machine's client is never in front: the loop must notice without errors
+        ns['set_background'](False)
+        ns['BACKGROUND_DELAY'] = 0.2
+        ns['BACKGROUND_POLL'] = 0.05
+        real = ctypes.windll.kernel32.GetCurrentProcessId
+        worker = threading.Thread(target=ns['_focus_loop'])
+        worker.daemon = True
+        worker.start()
+        time.sleep(1.0)
+        assert not [line for line in ns['logger'].lines if line.startswith('EXCEPTION')], ns['logger'].lines
+        print('     focus loop: background=%r pid=%r' % (ns['_LIVE'].get('inBackground'), real()))
+
+
 def test_title_bar():
     """A real window: the readout follows title changes and disappears when switched off."""
     import ctypes
@@ -496,7 +531,7 @@ def main():
     tests = [test_memory_text, test_room_full, test_no_message_text_in_logs,
              test_room_pictures, test_texture_fallback,
              test_live_rooms_for_everyone, test_nothing_personal,
-             test_names_of_new_arrivals]
+             test_names_of_new_arrivals, test_background_rate]
     if sys.platform == 'win32':
         tests.append(test_title_bar)
     for test in tests:

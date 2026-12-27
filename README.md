@@ -16,6 +16,7 @@ A modified IMVU client that unlocks useful features.
     worn this way. Furniture can be seen by mobile users as well.
 * 60 FPS frame rate by default, with a Frame rate choice in Settings > Advanced (30 / 60 / 120 / 240 FPS): the frame step, the animation step and the step counter move together so animations keep their normal speed, and the camera's easing and chase are rescaled so it moves at the same 30 FPS speed at any rate
 * Animation speed slider in Settings > Advanced
+* Drops to 15 FPS while IMVU is minimised or another window is in front (Settings > Advanced)
 * Room radios stay off until you press play
 * Access Pass products and outfits stay visible and wearable in non-AP rooms
 * Removed IMVU tracking features

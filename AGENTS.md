@@ -210,3 +210,9 @@ The 1.4.6 release is the **single** release that carries all of this.
   ran when `_t5de_work\\version_override.txt` existed, i.e. only on the developer's PC, so live
   rooms never connected for users. `test_nothing_personal` fails the build when shipped sources
   contain a user path or a fixed customer id.
+- Background frame rate (`lowerBackgroundFps`, on): without focus for 1 s the client draws at 15 fps.
+  Only the schedule changes (`ANIM_SCHEDULE_SITES` read their own millisecondsPerFrame); the
+  animation clock keeps the chosen rate, because running effects were scaled for it when they
+  started. Never call `apply_frame_rate()` with another rate for a temporary slowdown.
+- `zero.dll` caps a frame at 5 animation steps. `_apply_catchup_limit()` keeps that at 165 ms, or
+  120/240 fps would run in slow motion whenever the real rate drops below ~25/50 fps.

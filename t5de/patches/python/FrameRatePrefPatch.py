@@ -27,3 +27,4 @@ class FrameRatePrefPatch(PythonPatch):
         # T5DE: activity reporting is opt-in (see UsageDataPatch); memory readout in the title bar
         context.write("pref('sendUsageData', imvu.translation.LString('Send usage data to IMVU'), bool, False, recordFactOnChange=False)", indent=1)
         context.write("pref('showMemoryUsage', imvu.translation.LString('Show memory use in the title bar'), bool, True, recordFactOnChange=False)", indent=1)
+        context.write("pref('lowerBackgroundFps', imvu.translation.LString('Lower to 15 FPS when IMVU is in the background'), bool, True, recordFactOnChange=False)", indent=1)

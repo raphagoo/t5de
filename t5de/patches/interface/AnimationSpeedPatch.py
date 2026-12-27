@@ -27,5 +27,6 @@ class AnimationSpeedPatch(InterfacePatch):
         else:
             context.write(context.line)
             context.write("settings.section_advanced.push({name:'frameRateLimit'});", indent=2)
+            context.write("settings.section_advanced.push('lowerBackgroundFps');", indent=2)
             context.write("settings.section_advanced.push('showMemoryUsage');", indent=2)
             context.write("settings.section_general.push('sendUsageData');", indent=2)

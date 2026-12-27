@@ -43,6 +43,7 @@ MODULES = [
     ('imvu/account.pyo', 'sendUsageData'),
     ('imvu/prefs/__init__.pyo', 'sendUsageData'),
     ('imvu/prefs/__init__.pyo', 'showMemoryUsage'),
+    ('imvu/prefs/__init__.pyo', 'lowerBackgroundFps'),
 ]
 
 IMAGE_FILE_LARGE_ADDRESS_AWARE = 0x0020
@@ -139,7 +140,7 @@ def check_interface(install):
                 check(archive.read(entry) == expected,
                       '%s matches t5de/sources/interface' % entry)
         settings = archive.read('settings/SettingsController.js')
-        for name in ('frameRateLimit', 'showMemoryUsage', 'sendUsageData'):
+        for name in ('frameRateLimit', 'lowerBackgroundFps', 'showMemoryUsage', 'sendUsageData'):
             check(name in settings, 'settings page offers %s' % name)
     finally:
         archive.close()

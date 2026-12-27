@@ -965,15 +965,27 @@ ANIM_BUBBLE_CALL_RVA = 0x838DD     # SceneViewer::step -> BubbleManager::step
 ANIM_BUBBLE_STEP_RVA = 0x1CF60
 ANIM_BUBBLE_PAD = 0x4C5            # unused padding byte in BubbleManager
 ANIM_FADE_STEPS = 10
-ANIM_FADE_LIMIT_SITES = ((0x37401, '\x83\xfa'), (0x37436, '\x83\x78\x48'), (0x37461, '\x83\x7b\x14'))
-ANIM_FADE_FLOAT_SITES = ((0x37551, '\xd8\x0d'), (0x3757E, '\xf3\x0f\x5c\x05'), (0x3758E, '\xf3\x0f\x58\x05'))
+ANIM_FADE_LIMIT_SITES = ((0x37401, '\x83\xfa'), (0x37461, '\x83\x7b\x14'))
+# the two fade counters go up once per frame; the hooks add the elapsed steps instead
+ANIM_FADE_IN_SITE = (0x37433, '\x8b\x46\x08\x83\x78\x48\x0a\x73\x03\xff\x40\x48')
+ANIM_FADE_OUT_SITE = (0x3752A, '\xff\x43\x14\x8b\x43\x0c\x8b\x53\x14')
+ANIM_FADE_FLOAT_SITES = ((0x37551, '\xd8\x0d', 16), (0x3757E, '\xf3\x0f\x5c\x05', 36), (0x3758E, '\xf3\x0f\x58\x05', 36))
+# where the main loop and its timers read millisecondsPerFrame to schedule the next frame.
+# They get their own value, so frames can be drawn less often in the background while the
+# animation clock (steps of 1000 / fps ms) keeps running at the chosen rate.
+ANIM_SCHEDULE_SITES = ((0x8FA94, '\x8b\x15'), (0x8FAB0, '\xa1'), (0x8FABE, '\x8b\x35'), (0x8FE6C, '\x8b\x15'),
+                       (0x8FE8F, '\xa1'), (0x8FE99, '\x8b\x15'), (0x98B4F, '\x8b\x15'), (0x98B89, '\xa1'))
+ANIM_SCHEDULE_RVA = 0xCA824        # import slot of zero.dll's millisecondsPerFrame
+# zero.dll allows at most 5 steps per frame (165 ms at 30 fps); keep that a time, not a count
+ANIM_CATCHUP_SITES = ((0x156FC, '\x83\xf8', '\x05'), (0x1570F, '\xc7\x00', '\x05\x00\x00\x00'))
+ANIM_CATCHUP_MS = 165
 ANIM_FADE_FLOAT_RVA = 0xD3E50
 ANIM_FADE_DOUBLE_SITE = (0x373CC, '\xdd\x05')
 ANIM_FADE_DOUBLE_RVA = 0xCBA40
 
 
-def _animation_parameters(fps, ms):
-    """Data block read by the hooks: frame ratio, gaze divider, cross-fade step."""
+def _animation_parameters(fps, ms, block=0, frameMs=None):
+    """Data block read by the hooks: frame ratio, gaze divider, cross-fade, frame schedule."""
     import struct as _struct
     divider = max(1, int(fps) // 30)
     shift = {1: 0, 2: 1, 4: 2, 8: 3}[divider]
@@ -983,11 +995,14 @@ def _animation_parameters(fps, ms):
         # (1000 / 30 ms per authored frame) / (ms per step)
         num, den = 100, 3 * ms
     step = 1.0 / (ANIM_FADE_STEPS * divider)
-    return _struct.pack('<IIIIf4xd', num, den, divider - 1, shift, step, step)
+    frameMs = frameMs or ms
+    replace = min(1.0, step * max(1.0, float(frameMs) / ms))   # added once per drawn frame
+    return _struct.pack('<IIIIf4xdIfII', num, den, divider - 1, shift, step, step,
+                        ANIM_FADE_STEPS * divider, replace, frameMs, (block + 40) & 0xFFFFFFFF)
 
 
 def _animation_hook_code(block, scene):
-    """Machine code for the hooks: (controls, gaze, bubbles), at block+64 / +512 / +768."""
+    """Machine code for the hooks: five (offset, code) pairs."""
     import struct as _struct
 
     def u32(value):
@@ -1022,16 +1037,32 @@ def _animation_hook_code(block, scene):
     gaze += '\xe8' + u32(scene + ANIM_GAZE_STEP_RVA - end)     # call GazeState::step (ret 4)
     gaze += '\x83\xc4\x10\xc2\x04\x00'                        # add esp, 16; ret 4
     # ecx = BubbleManager*; SceneViewer::step keeps its FrameInterval at [esp+0x48] here.
-    # At most one bubble step per call (as stock), at the 30 fps pace of elapsed steps.
+    # Runs at the 30 fps pace of elapsed steps, up to 3 times per drawn frame.
     pad = u32(ANIM_BUBBLE_PAD)
-    bubbles = '\x8b\x15' + mask + '\x85\xd2\x74\x26'         # mov edx, [mask]; test edx, edx; jz run
+    bubbles = '\x8b\x15' + mask + '\x85\xd2\x74\x48'         # mov edx, [mask]; test edx, edx; jz stock
     bubbles += '\x0f\xb6\x81' + pad + '\x21\xd0'             # movzx eax, byte [ecx+pad]; and eax, edx
     bubbles += '\x03\x44\x24\x48\x21\xc2\x88\x91' + pad      # add eax, [esp+0x48]; and edx, eax; mov [ecx+pad], dl
     bubbles += '\x51\x8b\x0d' + shift + '\xd3\xe8\x59'        # push ecx; mov ecx, [shift]; shr eax, cl; pop ecx
-    bubbles += '\x85\xc0\x75\x03\xc2\x08\x00'               # test eax, eax; jnz run; ret 8
+    bubbles += '\x83\xf8\x03\x76\x05\xb8\x03\x00\x00\x00'      # cmp eax, 3; jbe +5; mov eax, 3
+    bubbles += '\x56\x57\x89\xce\x89\xc7'                    # push esi; push edi; mov esi, ecx; mov edi, eax
+    bubbles += '\x4f\x78\x11'                                # loop: dec edi; js done
+    bubbles += '\xff\x74\x24\x10\xff\x74\x24\x10\x89\xf1'      # push both arguments; mov ecx, esi
     end = block + 768 + len(bubbles) + 5
-    bubbles += '\xe9' + u32(scene + ANIM_BUBBLE_STEP_RVA - end)  # run: jmp BubbleManager::step
-    return controls, gaze, bubbles
+    bubbles += '\xe8' + u32(scene + ANIM_BUBBLE_STEP_RVA - end) + '\xeb\xec'  # call BubbleManager::step; jmp loop
+    bubbles += '\x5f\x5e\xc2\x08\x00'                        # done: pop edi; pop esi; ret 8
+    end = block + 768 + len(bubbles) + 5
+    bubbles += '\xe9' + u32(scene + ANIM_BUBBLE_STEP_RVA - end)  # stock: jmp BubbleManager::step
+    # Both run inside ModelInstance::step, whose FrameInterval* is [ebp+8]; cl must survive.
+    limit = u32(block + 32)
+    steps = '\x51\x8b\x4d\x08\x8b\x09\x85\xc9\x75\x01\x41'     # push ecx; ecx = max(1, interval->count)
+    fadeIn = '\x8b\x46\x08' + steps                           # mov eax, [esi+8]
+    fadeIn += '\x8b\x15' + limit + '\x39\x50\x48\x73\x0c'      # mov edx, [limit]; cmp [eax+0x48], edx; jae +12
+    fadeIn += '\x03\x48\x48\x39\xd1\x76\x02\x89\xd1\x89\x48\x48'  # counter = min(counter + ecx, edx)
+    fadeIn += '\x59\xc3'                                      # pop ecx; ret
+    fadeOut = steps + '\x8b\x15' + limit                      # mov edx, [limit]
+    fadeOut += '\x03\x4b\x14\x39\xd1\x76\x02\x89\xd1\x89\x4b\x14'  # counter = min(counter + ecx, edx)
+    fadeOut += '\x59\x8b\x43\x0c\x8b\x53\x14\xc3'              # pop ecx; the two stock loads; ret
+    return ((64, controls), (512, gaze), (768, bubbles), (896, fadeIn), (960, fadeOut))
 
 
 def _animation_patch_sites(block, scene, fps):
@@ -1049,13 +1080,109 @@ def _animation_patch_sites(block, scene, fps):
       '\xe8' + u32(block + 512 - (scene + ANIM_GAZE_CALL_RVA + 5))),
      (ANIM_BUBBLE_CALL_RVA, '\xe8' + u32(ANIM_BUBBLE_STEP_RVA - (ANIM_BUBBLE_CALL_RVA + 5)),
       '\xe8' + u32(block + 768 - (scene + ANIM_BUBBLE_CALL_RVA + 5)))]
-    for rva, opcode in ANIM_FADE_FLOAT_SITES:
-        sites.append((rva, opcode + u32(scene + ANIM_FADE_FLOAT_RVA), opcode + u32(block + 16)))
+    for rva, opcode, offset in ANIM_FADE_FLOAT_SITES:
+        sites.append((rva, opcode + u32(scene + ANIM_FADE_FLOAT_RVA), opcode + u32(block + offset)))
+    for rva, opcode in ANIM_SCHEDULE_SITES:
+        sites.append((rva, opcode + u32(scene + ANIM_SCHEDULE_RVA), opcode + u32(block + 44)))
+    for (rva, stock), offset in ((ANIM_FADE_IN_SITE, 896), (ANIM_FADE_OUT_SITE, 960)):
+        sites.append((rva, stock, '\xe8' + u32(block + offset - (scene + rva + 5)) + '\x90' * (len(stock) - 5)))
     rva, opcode = ANIM_FADE_DOUBLE_SITE
     sites.append((rva, opcode + u32(scene + ANIM_FADE_DOUBLE_RVA), opcode + u32(block + 24)))
     for rva, opcode in ANIM_FADE_LIMIT_SITES:
         sites.append((rva, opcode + chr(ANIM_FADE_STEPS), opcode + chr(limit)))
     return sites
+
+
+BACKGROUND_PREF = 'lowerBackgroundFps'
+BACKGROUND_FRAME_MS = 66      # 15 fps
+BACKGROUND_DELAY = 1.0        # seconds without focus before slowing down
+BACKGROUND_POLL = 0.15
+
+
+def _drawn_frame_ms(ms):
+    """Milliseconds between drawn frames right now."""
+    return max(ms, BACKGROUND_FRAME_MS) if _LIVE.get('inBackground') else ms
+
+
+def set_background(background):
+    """Draw at 15 fps (or go back). Only data is written, so any thread may call this."""
+    if bool(_LIVE.get('inBackground')) == bool(background):
+        return False
+    _LIVE['inBackground'] = bool(background)
+    block, rate = _LIVE.get('animationTimingBlock'), _LIVE.get('animationFps')
+    if not block or not rate or not _LIVE.get('animationTimingBytes'):
+        return False
+    import ctypes
+    parameters = _animation_parameters(rate[0], rate[1], block, _drawn_frame_ms(rate[1]))
+    ctypes.memmove(block + 36, parameters[36:44], 8)
+    logger.info('t5de: %s', 'in the background - drawing at 15 fps' if background else 'in front again - full frame rate')
+    return True
+
+
+def background_wanted(focused, lostSince, now, enabled):
+    """(background now, new lostSince) for one look at the foreground window."""
+    if focused or not enabled:
+        return (False, None)
+    if lostSince is None:
+        return (False, now)
+    return (now - lostSince >= BACKGROUND_DELAY, lostSince)
+
+
+def _focus_loop():
+    import ctypes, time as _time
+    user32 = ctypes.windll.user32
+    user32.GetForegroundWindow.restype = ctypes.c_void_p
+    me = ctypes.windll.kernel32.GetCurrentProcessId()
+    lostSince = None
+    failures = 0
+    while failures < 5:
+        _time.sleep(BACKGROUND_POLL)
+        try:
+            window = user32.GetForegroundWindow()
+            if not window:
+                continue      # no foreground window for a moment while switching
+            owner = ctypes.c_uint32(0)
+            user32.GetWindowThreadProcessId(ctypes.c_void_p(window), ctypes.byref(owner))
+            try:
+                enabled = bool(_LIVE['serviceProvider'].prefService.getPref(BACKGROUND_PREF))
+            except Exception:
+                enabled = True
+            wanted, lostSince = background_wanted(owner.value == me, lostSince, _time.time(), enabled)
+            set_background(wanted)
+            failures = 0
+        except Exception:
+            failures += 1
+            logger.exception('t5de: background frame rate failed')
+    set_background(False)
+
+
+def start_background_fps():
+    if _LIVE.get('backgroundFps'):
+        return
+    _LIVE['backgroundFps'] = True
+    import thread
+    thread.start_new_thread(_focus_loop, ())
+
+
+def _apply_catchup_limit(kernel32, module, ms):
+    """Let slow frames catch up on 165 ms of animation at every rate, as at 30 fps."""
+    import ctypes
+    steps = max(5, ANIM_CATCHUP_MS // ms)
+    before = _LIVE.get('animationCatchup') or 5
+    for rva, opcode, stock in ANIM_CATCHUP_SITES:
+        old = opcode + chr(before) + stock[1:]
+        new = opcode + chr(steps) + stock[1:]
+        if ctypes.string_at(module + rva, len(old)) != old:
+            logger.info('t5de: unexpected zero.dll bytes at %#x - catch-up limit left alone', rva)
+            return False
+        oldProtect = ctypes.c_uint32(0)
+        if not kernel32.VirtualProtect(module + rva, len(new), 0x40, ctypes.byref(oldProtect)):
+            logger.info('t5de: could not unlock zero.dll at %#x', rva)
+            return False
+        ctypes.memmove(module + rva, new, len(new))
+        kernel32.VirtualProtect(module + rva, len(new), oldProtect.value, ctypes.byref(oldProtect))
+    _LIVE['animationCatchup'] = steps
+    return True
 
 
 def _apply_animation_timing(kernel32, scene, fps, ms):
@@ -1074,10 +1201,8 @@ def _apply_animation_timing(kernel32, scene, fps, ms):
             logger.info('t5de: no memory for the animation timing hooks')
             return False
         _LIVE['animationTimingBlock'] = block
-        controls, gaze, bubbles = _animation_hook_code(block, scene)
-        ctypes.memmove(block + 64, controls, len(controls))
-        ctypes.memmove(block + 512, gaze, len(gaze))
-        ctypes.memmove(block + 768, bubbles, len(bubbles))
+        for offset, code in _animation_hook_code(block, scene):
+            ctypes.memmove(block + offset, code, len(code))
     sites = _animation_patch_sites(block, scene, fps)
     for index, (rva, stock, patched) in enumerate(sites):
         expected = installed[index] if installed else stock
@@ -1092,7 +1217,8 @@ def _apply_animation_timing(kernel32, scene, fps, ms):
                 logger.info('t5de: could not unlock SceneWindow.dll at %#x - animation timing not scaled', rva)
                 return False
             opened.append((scene + rva, len(patched), oldProtect.value))
-        parameters = _animation_parameters(fps, ms)
+        _LIVE['animationFps'] = (fps, ms)
+        parameters = _animation_parameters(fps, ms, block, _drawn_frame_ms(ms))
         ctypes.memmove(block, parameters, len(parameters))
         for rva, stock, patched in sites:
             ctypes.memmove(scene + rva, patched, len(patched))
@@ -1204,7 +1330,8 @@ def apply_frame_rate():
                 kernel32.VirtualProtect(scene + site, 4, oldProtect.value, ctypes.byref(oldProtect))
         logger.info('t5de: frame rate set to %r fps (%r ms/frame); camera easing %.4f/%.4f per frame, chase %r frames',
                     fps, ms, fast, slow, chase)
-        _apply_animation_timing(kernel32, scene, fps, ms)
+        if _apply_animation_timing(kernel32, scene, fps, ms):
+            _apply_catchup_limit(kernel32, module, ms)
     except Exception:
         logger.exception('t5de: could not apply the frame rate')
     return
@@ -3882,6 +4009,11 @@ class ChatGateway(object):
                     start_memory_display()
                 except Exception:
                     logger.exception('t5de: could not start the memory display')
+
+                try:
+                    start_background_fps()
+                except Exception:
+                    logger.exception('t5de: could not start the background frame rate')
 
                 try:
                     start_cache_maintenance()
