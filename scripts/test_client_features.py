@@ -21,6 +21,7 @@ WANTED = ('_t5de_hidden', 'live_state', 'post_join', '_do_join', '_room_full', '
           '_wait_for_seat', '_may_retry_join', 'keep_error_bodies', '_t5de_http_error_info', 'request_dialog',
           'show_pending_dialogs', 'pop_pending_live_invite', '_pop_pending_live_invite', 'address_space',
           'memory_title', 'memory_warning_due', '_main_window_title', '_memory_loop',
+          'memory_regions', 'memory_breakdown', 'object_breakdown', 'log_memory',
           'fix_texture_fallback', 'room_pictures', 'background_wanted', 'set_background', '_drawn_frame_ms',
           '_animation_parameters', '_animation_hook_code', '_animation_patch_sites', '_focus_loop')
 
@@ -85,6 +86,26 @@ def wait(condition, seconds=5):
             return True
         time.sleep(0.01)
     return False
+
+
+def test_memory_log():
+    ns = load()
+    mb = 1 << 20
+    line = ns['memory_breakdown']([
+        (700 * mb, 0x10000, 0, 0), (300 * mb, 0x10000, 0, 0),           # free
+        (50 * mb, 0x2000, 0x20000, 4), (200 * mb, 0x1000, 0x1000000, 0x80),
+        (30 * mb, 0x1000, 0x40000, 4), (16 * mb, 0x1000, 0x20000, 0x404),
+        (1 * mb, 0x1000, 0x20000, 4), (1 * mb, 0x1000, 0x20000, 4)])
+    assert line.startswith('private 2, graphics 16, reserved 50, mapped 30, files 200, free 1000, largest free 700;'), line
+    assert '32768: 16, 2048: 2' in line, line
+    assert 'dict ' in ns['object_breakdown']()
+    if sys.platform == 'win32':
+        ns['log_memory'](20)
+        lines = ns['logger'].lines
+        assert len(lines) == 2 and lines[0].startswith('t5de: memory (MB): private '), lines
+        print('     ' + lines[0])
+        used = sum(size for size, state, _, _ in ns['memory_regions']() if state != 0x10000)
+        assert abs(used - ns['address_space']()[0]) < 64 * mb, (used, ns['address_space']())
 
 
 def test_room_full():
@@ -573,7 +594,7 @@ def test_no_message_text_in_logs():
 
 
 def main():
-    tests = [test_memory_text, test_room_full, test_no_message_text_in_logs,
+    tests = [test_memory_text, test_memory_log, test_room_full, test_no_message_text_in_logs,
              test_room_pictures, test_texture_fallback,
              test_live_rooms_for_everyone, test_nothing_personal,
              test_names_of_new_arrivals, test_outfit_reaches_new_arrivals,

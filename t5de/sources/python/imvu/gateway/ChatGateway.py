@@ -1387,6 +1387,83 @@ def memory_warning_due(used, total, warned):
     return (False, warned and share >= MEMORY_REARM)
 
 
+MEMORY_LOG_EVERY = 100         # readings: about 5 minutes
+MEMORY_OBJECTS_EVERY = 600     # about 30 minutes
+
+
+def memory_regions():
+    """[(size, state, type, protection)] of every used or free block of this process."""
+    import ctypes
+
+    class REGION(ctypes.Structure):
+        _fields_ = [('base', ctypes.c_size_t), ('allocation', ctypes.c_size_t), ('allocationProtect', ctypes.c_uint32),
+         ('size', ctypes.c_size_t), ('state', ctypes.c_uint32), ('protect', ctypes.c_uint32), ('type', ctypes.c_uint32)]
+
+    query = ctypes.windll.kernel32.VirtualQuery
+    query.argtypes = [ctypes.c_size_t, ctypes.POINTER(REGION), ctypes.c_size_t]
+    query.restype = ctypes.c_size_t
+    region, address, found = REGION(), 0, []
+    limit = 1 << (8 * ctypes.sizeof(ctypes.c_void_p))
+    while address < limit and query(address, ctypes.byref(region), ctypes.sizeof(region)) and region.size:
+        found.append((region.size, region.state, region.type, region.allocationProtect))
+        address = region.base + region.size
+    return found
+
+
+def memory_breakdown(regions):
+    """One log line: what the address space is spent on, in MB."""
+    names = ('private', 'graphics', 'reserved', 'mapped', 'files', 'free', 'largest free')
+    total = dict.fromkeys(names, 0)
+    sizes = {}
+    for size, state, kind, protect in regions:
+        if state == 0x10000:                      # MEM_FREE
+            total['free'] += size
+            total['largest free'] = max(total['largest free'], size)
+        elif state == 0x2000:                     # MEM_RESERVE: taken, not in use
+            total['reserved'] += size
+        elif kind == 0x1000000:                   # MEM_IMAGE: program files
+            total['files'] += size
+        elif kind == 0x40000:                     # MEM_MAPPED
+            total['mapped'] += size
+        else:
+            total['graphics' if protect & 0x400 else 'private'] += size   # 0x400: write-combined
+            step = 1 << (int(size) >> 12).bit_length()
+            sizes[step] = sizes.get(step, 0) + size
+    top = sorted(sizes.items(), key=lambda item: -item[1])[:5]
+    return '%s; private by block size (up to KB: MB) %s' % (
+        ', '.join('%s %d' % (name, total[name] >> 20) for name in names),
+        ', '.join('%d: %d' % (step * 4, size >> 20) for step, size in top))
+
+
+def object_breakdown():
+    """The most common Python objects, to spot something that only ever grows."""
+    import gc
+    counts = {}
+    objects = gc.get_objects()
+    for item in objects:
+        name = type(item).__name__
+        counts[name] = counts.get(name, 0) + 1
+    total = len(objects)
+    del objects
+    return '%d: %s' % (total, ', '.join('%s %d' % (name, count) for count, name in
+                                        sorted(((count, name) for name, count in counts.items()), reverse=True)[:12]))
+
+
+def log_memory(reading):
+    """Write what uses the memory to the log now and then."""
+    import ctypes, threading
+    if reading % MEMORY_LOG_EVERY == 20:
+        kernel32, user32 = ctypes.windll.kernel32, ctypes.windll.user32
+        process = ctypes.c_void_p(kernel32.GetCurrentProcess())
+        handles = ctypes.c_uint32()
+        kernel32.GetProcessHandleCount(process, ctypes.byref(handles))
+        logger.info('t5de: memory (MB): %s; handles %d, gdi %d, windows %d, python threads %d',
+                    memory_breakdown(memory_regions()), handles.value, user32.GetGuiResources(process, 0),
+                    user32.GetGuiResources(process, 1), threading.activeCount())
+    if reading % MEMORY_OBJECTS_EVERY == 20:
+        logger.info('t5de: python objects: %s', object_breakdown())
+
+
 def _main_window_title(user32, cached):
     """(hwnd, title) of the client's main window, or (None, u'')."""
     import ctypes
@@ -1428,8 +1505,14 @@ def _memory_loop():
     hwnd = None
     warned = False
     failures = 0
+    reading = 0
     while failures < 5:
         _time.sleep(MEMORY_INTERVAL)
+        reading += 1
+        try:
+            log_memory(reading)
+        except Exception:
+            logger.exception('t5de: memory log failed')
         try:
             used, total = address_space()
             try:
