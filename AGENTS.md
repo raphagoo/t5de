@@ -203,6 +203,8 @@ The 1.4.6 release is the **single** release that carries all of this.
 - `keep_error_bodies()`: the stock network handler consumes the body of an HTTP 400;
   the exception now carries it as `t5de_body`.
 - Memory readout = `GlobalMemoryStatusEx` virtual total/available (address space, not RAM).
+- Stock leaks fixed: the inbox lists (`InboxLeakPatch`: YUI keeps every row's handlers and tooltip until purged; rebuilt
+  every 5 min) and `WaitForEvent` with a timeout (`meet.py`: the waiting future stays in the event's list for good).
 - `log_memory` writes `t5de: memory (MB): ...` every 5 min (address space by type, block sizes, handles) and
   `t5de: python objects: ...` every 30 min. Compare lines hours apart to see what grows.
 - `scripts/test_client_features.py` runs from `check_build.py`, on Windows with a real window.

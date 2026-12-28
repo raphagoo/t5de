@@ -503,7 +503,9 @@ class DirectConnectSession(im.session.ImSession, TaskOwner, MQListener):
                     try:
                         yield WaitForEvent(self._updateParticipantEvent, 14.5)
                     except TaskTimeout:
-                        pass
+                        # A timed-out wait stays registered with its event for good. The list is
+                        # fetched again right away, so nothing is lost by starting a new event.
+                        self._updateParticipantEvent = Event()
 
         finally:
             self._log('Exiting update participant loop')

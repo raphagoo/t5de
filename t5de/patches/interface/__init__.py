@@ -6,3 +6,4 @@ from ShopModePatch import ShopModePatch
 from KitInterfacePatch import KitInterfacePatch
 from RadioAutoPlayPatch import RadioAutoPlayPatch
 from AnimationSpeedPatch import AnimationSpeedPatch
+from InboxLeakPatch import InboxLeakPatch

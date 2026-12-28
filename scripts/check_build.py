@@ -142,6 +142,9 @@ def check_interface(install):
         settings = archive.read('settings/SettingsController.js')
         for name in ('frameRateLimit', 'lowerBackgroundFps', 'showMemoryUsage', 'sendUsageData'):
             check(name in settings, 'settings page offers %s' % name)
+        for name in ('MessageList', 'MissedChatList', 'GetMatchedList'):
+            page = archive.read('inbox/%s.js' % name)
+            check('purgeElement' in page and page.count('t5deTooltips') == 4, 'inbox/%s.js frees its old rows' % name)
     finally:
         archive.close()
 
