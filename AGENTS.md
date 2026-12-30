@@ -217,8 +217,8 @@ The 1.4.6 release is the **single** release that carries all of this.
 - `StateBroadcaster` sends only changed lines periodically (stock resends everything). A new arrival may not be listening
   yet when we answer the join, so the full state is repeated after 5 s and with the next periodic send. Without that the
   outfit is lost for good and they see the default body (1.4.8 and older).
-- Triggers often hold a pose with a one-frame loop section. Scaling it made the pose shake at 60+ fps (1.4.6 to 1.4.9);
-  the controls hook keeps those loops one step long.
+- A loop section a..b shows a..b-1. Scaled to 60+ fps it ran on towards b, so held poses (b = a+1) shook and longer loops
+  flashed the next pose (1.4.6 to 1.4.9). `ANIM_HOLD_SITE` keeps the extra steps on b-1.
 - Background frame rate (`lowerBackgroundFps`, on): without focus for 1 s the client draws at 15 fps.
   Only the schedule changes (`ANIM_SCHEDULE_SITES` read their own millisecondsPerFrame); the
   animation clock keeps the chosen rate, because running effects were scaled for it when they

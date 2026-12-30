@@ -979,6 +979,12 @@ ANIM_SCHEDULE_SITES = ((0x8FA94, '\x8b\x15'), (0x8FAB0, '\xa1'), (0x8FABE, '\x8b
 # went up during the wait (8 ms waited, 66 added), the schedule is ahead of the clock; the
 # unsigned "now - schedule" is then huge and every frame is drawn at once, for good.
 ANIM_LOOP_SITE = (0x98B57, '\x8b\xf0\x2b\xc7\x89\x44\x24\x14')
+# A loop section of authored frames a..b shows a..b-1; b is often the start of another pose.
+# With several steps per authored frame the loop would run on towards b before it goes back:
+# a held pose (b = a + 1) shakes and longer loops flash the next pose. The hook keeps the
+# steps after b-1 on b-1. In Effect::effectPlayStateForEnsembleFrame, ebx = Effect,
+# edi / esi = loop start / end, [esp+0x1c] = frame to show.
+ANIM_HOLD_SITE = (0x11BC1, '\x8b\x53\x30\x8b\x4b\x2c')
 ANIM_SCHEDULE_RVA = 0xCA824        # import slot of zero.dll's millisecondsPerFrame
 # zero.dll allows at most 5 steps per frame (165 ms at 30 fps); keep that a time, not a count
 ANIM_CATCHUP_SITES = ((0x156FC, '\x83\xf8', '\x05'), (0x1570F, '\xc7\x00', '\x05\x00\x00\x00'))
@@ -1015,7 +1021,6 @@ def _animation_hook_code(block, scene):
     num, den, mask, shift = [u32(block + offset) for offset in (0, 4, 8, 12)]
     # ebx = EffectControls*; field = (field * num + den / 2) / den, left alone on overflow
     controls = '\x50\x51\x52'                                   # push eax, ecx, edx
-    controls += '\x8b\x43\x20\x2b\x43\x1c\x50'                  # push loopSectionEnd - loopSectionStart
     for field in ANIM_CONTROL_FIELDS:
         controls += '\x8b\x43' + chr(field)                     # mov eax, [ebx+field]
         controls += '\xf7\x25' + num                            # mul dword [num]
@@ -1024,10 +1029,6 @@ def _animation_hook_code(block, scene):
         controls += '\x3b\x15' + den + '\x73\x09'               # cmp edx, [den]; jae +9
         controls += '\xf7\x35' + den                            # div dword [den]
         controls += '\x89\x43' + chr(field)                     # mov [ebx+field], eax
-    # A one-frame loop holds a pose. Scaled like the rest it would play the part up to the next
-    # authored frame over and over (a visible shake), so it stays one step long.
-    controls += '\x58\x48\x75\x07'                              # pop eax; dec eax; jnz +7
-    controls += '\x8b\x43\x1c\x40\x89\x43\x20'                  # loopSectionEnd = loopSectionStart + 1
     controls += '\x5a\x59\x58'                                  # pop edx, ecx, eax
     controls += '\x5f\x5e\x8b\xc3\x5b'                          # the five stock bytes
     end = block + 64 + len(controls) + 5
@@ -1077,7 +1078,22 @@ def _animation_hook_code(block, scene):
     loop += '\x89\x44\x24\x14'                               # mov [esp+0x14], eax
     end = block + 1024 + len(loop) + 5
     loop += '\xe9' + u32(scene + ANIM_LOOP_SITE[0] + len(ANIM_LOOP_SITE[1]) - end)
-    return ((64, controls), (512, gaze), (768, bubbles), (896, fadeIn), (960, fadeOut), (1024, loop))
+    clamp = '\x8b\xc6\xf7\x25' + den                          # mov eax, esi; mul dword [den]
+    clamp += '\x8b\x0d' + num + '\xd1\xe9\x03\xc1'             # mov ecx, [num]; shr ecx, 1; add eax, ecx
+    clamp += '\xf7\x35' + num + '\x48'                         # div dword [num]; dec eax: last authored frame
+    clamp += '\xf7\x25' + num + '\xf7\x35' + den               # mul dword [num]; div dword [den]: its step
+    clamp += '\x3b\xc7\x73\x02\x8b\xc7'                       # eax = max(eax, edi)
+    clamp += '\x39\x44\x24\x1c\x76\x04\x89\x44\x24\x1c'       # [esp+0x1c] = min([esp+0x1c], eax)
+    hold = ''
+    for test, jump in (('\x8b\x44\x24\x1c\x3b\xc6', '\x73'),   # past the loop: jae out
+                       ('\x83\x7b\x2c\x01', '\x74'),           # played once, no loop: je out
+                       ('\x3b\x73\x28', '\x75'),               # loop to the end of the clip: jne out
+                       ('\x3b\xf7', '\x76')):                  # no loop section: jbe out
+        hold = test + jump + chr(len(hold) + len(clamp)) + hold
+    hold += clamp + ANIM_HOLD_SITE[1]
+    end = block + 1152 + len(hold) + 5
+    hold += '\xe9' + u32(scene + ANIM_HOLD_SITE[0] + len(ANIM_HOLD_SITE[1]) - end)
+    return ((64, controls), (512, gaze), (768, bubbles), (896, fadeIn), (960, fadeOut), (1024, loop), (1152, hold))
 
 
 def _animation_patch_sites(block, scene, fps):
@@ -1103,6 +1119,8 @@ def _animation_patch_sites(block, scene, fps):
         sites.append((rva, stock, '\xe8' + u32(block + offset - (scene + rva + 5)) + '\x90' * (len(stock) - 5)))
     rva, stock = ANIM_LOOP_SITE
     sites.append((rva, stock, '\xe9' + u32(block + 1024 - (scene + rva + 5)) + '\x90' * (len(stock) - 5)))
+    rva, stock = ANIM_HOLD_SITE
+    sites.append((rva, stock, '\xe9' + u32(block + 1152 - (scene + rva + 5)) + '\x90' * (len(stock) - 5)))
     rva, opcode = ANIM_FADE_DOUBLE_SITE
     sites.append((rva, opcode + u32(scene + ANIM_FADE_DOUBLE_RVA), opcode + u32(block + 24)))
     for rva, opcode in ANIM_FADE_LIMIT_SITES:

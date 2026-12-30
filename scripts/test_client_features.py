@@ -509,10 +509,15 @@ def test_background_rate():
     code = dict(ns['_animation_hook_code'](base, scene))[1024]
     assert code.startswith('\x8b\xf0\x2b\xc7\x79\x04\x8b\xfe\x33\xc0\x89\x44\x24\x14\xe9'), repr(code)
     assert (base + 1024 + len(code) + struct.unpack('<i', code[-4:])[0]) == scene + 0x98B5F
-    # a one-frame loop (a held pose) stays one step long, or the avatar shakes
-    controls = dict(ns['_animation_hook_code'](base, scene))[64]
-    assert controls.startswith('\x50\x51\x52\x8b\x43\x20\x2b\x43\x1c\x50')
-    assert '\x58\x48\x75\x07\x8b\x43\x1c\x40\x89\x43\x20\x5a\x59\x58' in controls and 64 + len(controls) < 512
+    # loops stop at their last authored frame, or held poses shake
+    hold = dict(ns['_animation_hook_code'](base, scene))[1152]
+    assert hold.startswith('\x3b\xf7\x76') and hold[-11:-5] == '\x8b\x53\x30\x8b\x4b\x2c', repr(hold)
+    assert (base + 1152 + len(hold) + struct.unpack('<i', hold[-4:])[0]) == scene + 0x11BC7
+    out = len(hold) - 11
+    position = 0
+    for size in (2, 3, 4, 6):          # every test jumps to the same exit
+        assert position + size + 2 + ord(hold[position + size + 1]) == out
+        position += size + 2
     for fps in (30, 60, 120, 240):
         site = [x for x in ns['_animation_patch_sites'](base, scene, fps) if x[0] == 0x98B57]
         assert len(site) == 1 and len(site[0][1]) == len(site[0][2]) == 8, site
