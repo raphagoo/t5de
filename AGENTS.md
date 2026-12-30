@@ -219,6 +219,9 @@ The 1.4.6 release is the **single** release that carries all of this.
   outfit is lost for good and they see the default body (1.4.8 and older).
 - A loop section a..b shows a..b-1. Scaled to 60+ fps it ran on towards b, so held poses (b = a+1) shook and longer loops
   flashed the next pose (1.4.6 to 1.4.9). `ANIM_HOLD_SITE` keeps the extra steps on b-1.
+- Ramps are lines between authored frames. Position adjusters are two-frame effects with 10-frame ramps that restart for
+  ever: same weight in both frames, so they hold still; scaled ramps drew a hump per repeat and the avatar shook, once more
+  per adjuster (1.4.6 to 1.4.10). `ANIM_RAMP_SITE` blends the weights of the authored frames instead.
 - Background frame rate (`lowerBackgroundFps`, on): without focus for 1 s the client draws at 15 fps.
   Only the schedule changes (`ANIM_SCHEDULE_SITES` read their own millisecondsPerFrame); the
   animation clock keeps the chosen rate, because running effects were scaled for it when they

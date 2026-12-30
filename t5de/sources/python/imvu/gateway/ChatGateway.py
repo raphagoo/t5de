@@ -985,6 +985,15 @@ ANIM_LOOP_SITE = (0x98B57, '\x8b\xf0\x2b\xc7\x89\x44\x24\x14')
 # steps after b-1 on b-1. In Effect::effectPlayStateForEnsembleFrame, ebx = Effect,
 # edi / esi = loop start / end, [esp+0x1c] = frame to show.
 ANIM_HOLD_SITE = (0x11BC1, '\x8b\x53\x30\x8b\x4b\x2c')
+# Ramps are short straight lines between authored frames. A two-frame effect that restarts
+# for ever (position adjusters: Left+, Up+...) has the same weight in both frames, so it holds
+# still; with several steps per authored frame the ramp would be drawn as a hump, over and
+# over, and the avatar shakes. The hook replaces the end of effectPlayStateForEnsembleFrame:
+# the weight is the one of the authored frames, blended in between. Here [esp+0x14] = step,
+# [ebx+0x1c] / [ebx+0x20] = ramp up / down, st(0) = steps left when dl is set.
+ANIM_RAMP_SITE = (0x11CF6, '\x8b\x75\x08\xd9\xee')
+ANIM_RAMP_DONE_RVA = 0x11DA6
+ANIM_RAMP_HOOK = 1408
 ANIM_SCHEDULE_RVA = 0xCA824        # import slot of zero.dll's millisecondsPerFrame
 # zero.dll allows at most 5 steps per frame (165 ms at 30 fps); keep that a time, not a count
 ANIM_CATCHUP_SITES = ((0x156FC, '\x83\xf8', '\x05'), (0x1570F, '\xc7\x00', '\x05\x00\x00\x00'))
@@ -1093,7 +1102,29 @@ def _animation_hook_code(block, scene):
     hold += clamp + ANIM_HOLD_SITE[1]
     end = block + 1152 + len(hold) + 5
     hold += '\xe9' + u32(scene + ANIM_HOLD_SITE[0] + len(ANIM_HOLD_SITE[1]) - end)
-    return ((64, controls), (512, gaze), (768, bubbles), (896, fadeIn), (960, fadeOut), (1024, loop), (1152, hold))
+    # authored rate: the two stock instructions
+    ramp = '\xa1' + num + '\x3b\x05' + den + '\x75\x0a\x8b\x75\x08\xd9\xee\xe9' + u32(scene + ANIM_RAMP_SITE[0] + 5 - (block + ANIM_RAMP_HOOK + 0x17))
+    # played a limited time: edi = last authored frame, [esp+0x24] = its step
+    ramp += '\x84\xd2\x74\x2d\xdb\x5c\x24\x20\xdd\xd8\x8b\x4c\x24\x20\x03\x4c\x24\x14\x49\x89'
+    ramp += '\xc8\xe8\x9a\x00\x00\x00\x89\xc7\x89\xc6\x85\xc9\x75\x01\x41\x89\x4c\x24\x24\x8b'
+    ramp += '\x43\x20\xe8\x85\x00\x00\x00\xeb\x1a'
+    # endless: one step is den / num authored frames, no ramp down
+    ramp += '\xdd\xd8\xdd\xd8\xbf\xfe\xff\xff\x7f\x8b\x35' + den + '\xa1' + num + '\x89\x44\x24\x24\x31\xc0'
+    # authored ramp lengths, then the authored frame of this step and the rest
+    ramp += '\x83\xf8\x01\x83\xd0\x00\x89\x44\x24\x18\x8b\x43\x1c\xe8\x57\x00\x00\x00\x83\xf8'
+    ramp += '\x01\x83\xd0\x00\x89\x44\x24\x10\x8b\x44\x24\x14\xf7\xe6\xf7\x74\x24\x24\x89\x54'
+    ramp += '\x24\x28\x8b\x4c\x24\x24\x29\xd1\x89\x4c\x24\x2c\x89\xc6\xe8\x4a\x00\x00\x00\xda'
+    ramp += '\x4c\x24\x2c\x46\xe8\x40\x00\x00\x00\xda\x4c\x24\x28\xde\xc1\xda\x74\x24\x24\xda'
+    ramp += '\x74\x24\x10\xda\x74\x24\x18\x8b\x75\x08\x8b\x44\x24\x1c\x89\x46\x08\xd9\x5e\x04'
+    ramp += '\xe9' + u32(scene + ANIM_RAMP_DONE_RVA - (block + ANIM_RAMP_HOOK + 0xcb))
+    # eax = eax * den / num, rounded
+    ramp += '\x51\xf7\x25' + den + '\x8b\x0d' + num + '\xd1\xe9\x01\xc8\x83\xd2\x00\xf7\x35' + num
+    ramp += '\x59\xc3'
+    # push ramp up * ramp down of authored frame esi
+    ramp += '\x8d\x46\x01\x3b\x44\x24\x14\x0f\x47\x44\x24\x14\x8d\x4f\x01\x29\xf1\x3b\x4c\x24'
+    ramp += '\x1c\x0f\x47\x4c\x24\x1c\x0f\xaf\xc1\x89\x44\x24\x24\xdb\x44\x24\x24\xc3'
+    return ((64, controls), (512, gaze), (768, bubbles), (896, fadeIn), (960, fadeOut), (1024, loop), (1152, hold),
+            (ANIM_RAMP_HOOK, ramp))
 
 
 def _animation_patch_sites(block, scene, fps):
@@ -1121,6 +1152,8 @@ def _animation_patch_sites(block, scene, fps):
     sites.append((rva, stock, '\xe9' + u32(block + 1024 - (scene + rva + 5)) + '\x90' * (len(stock) - 5)))
     rva, stock = ANIM_HOLD_SITE
     sites.append((rva, stock, '\xe9' + u32(block + 1152 - (scene + rva + 5)) + '\x90' * (len(stock) - 5)))
+    rva, stock = ANIM_RAMP_SITE
+    sites.append((rva, stock, '\xe9' + u32(block + ANIM_RAMP_HOOK - (scene + rva + 5)) + '\x90' * (len(stock) - 5)))
     rva, opcode = ANIM_FADE_DOUBLE_SITE
     sites.append((rva, opcode + u32(scene + ANIM_FADE_DOUBLE_RVA), opcode + u32(block + 24)))
     for rva, opcode in ANIM_FADE_LIMIT_SITES:

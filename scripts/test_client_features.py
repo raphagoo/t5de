@@ -518,6 +518,18 @@ def test_background_rate():
     for size in (2, 3, 4, 6):          # every test jumps to the same exit
         assert position + size + 2 + ord(hold[position + size + 1]) == out
         position += size + 2
+    # ramps follow the authored frames, or short effects that restart for ever shake
+    ramp = dict(ns['_animation_hook_code'](base, scene))[1408]
+    assert ramp[0x0b:0x12] == '\x75\x0a\x8b\x75\x08\xd9\xee', repr(ramp)
+    for exit, target in ((0x12, 0x11CFB), (0xC6, 0x11DA6)):
+        assert ramp[exit] == '\xe9'
+        assert base + 1408 + exit + 5 + struct.unpack('<i', ramp[exit + 1:exit + 5])[0] == scene + target
+    for call, target in ((0x2C, 0xCB), (0x41, 0xCB), (0x6F, 0xCB), (0x98, 0xE7), (0xA2, 0xE7)):
+        assert ramp[call] == '\xe8' and call + 5 + struct.unpack('<i', ramp[call + 1:call + 5])[0] == target
+    # the hooks share one block: none may reach into the next
+    hooks = sorted(ns['_animation_hook_code'](base, scene))
+    for (start, code), (following, _) in zip(hooks, hooks[1:] + [(4096, '')]):
+        assert start + len(code) <= following, (start, len(code), following)
     for fps in (30, 60, 120, 240):
         site = [x for x in ns['_animation_patch_sites'](base, scene, fps) if x[0] == 0x98B57]
         assert len(site) == 1 and len(site[0][1]) == len(site[0][2]) == 8, site
