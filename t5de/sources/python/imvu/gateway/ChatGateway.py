@@ -1015,6 +1015,7 @@ def _animation_hook_code(block, scene):
     num, den, mask, shift = [u32(block + offset) for offset in (0, 4, 8, 12)]
     # ebx = EffectControls*; field = (field * num + den / 2) / den, left alone on overflow
     controls = '\x50\x51\x52'                                   # push eax, ecx, edx
+    controls += '\x8b\x43\x20\x2b\x43\x1c\x50'                  # push loopSectionEnd - loopSectionStart
     for field in ANIM_CONTROL_FIELDS:
         controls += '\x8b\x43' + chr(field)                     # mov eax, [ebx+field]
         controls += '\xf7\x25' + num                            # mul dword [num]
@@ -1023,6 +1024,10 @@ def _animation_hook_code(block, scene):
         controls += '\x3b\x15' + den + '\x73\x09'               # cmp edx, [den]; jae +9
         controls += '\xf7\x35' + den                            # div dword [den]
         controls += '\x89\x43' + chr(field)                     # mov [ebx+field], eax
+    # A one-frame loop holds a pose. Scaled like the rest it would play the part up to the next
+    # authored frame over and over (a visible shake), so it stays one step long.
+    controls += '\x58\x48\x75\x07'                              # pop eax; dec eax; jnz +7
+    controls += '\x8b\x43\x1c\x40\x89\x43\x20'                  # loopSectionEnd = loopSectionStart + 1
     controls += '\x5a\x59\x58'                                  # pop edx, ecx, eax
     controls += '\x5f\x5e\x8b\xc3\x5b'                          # the five stock bytes
     end = block + 64 + len(controls) + 5
